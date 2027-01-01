@@ -429,6 +429,104 @@ namespace
         PNGImageFormat().writeImageToStream (c.createComponentSnapshot (c.getLocalBounds()), out);
     }
 
+    void testLibrary (MainComponent& app, PropertiesFile& settings, const Array<File>& files, const File& out)
+    {
+        std::cout << "Library" << std::endl;
+        auto& lib = app.library;
+        auto& s = app.session;
+        const auto before = settings.getValue ("importFolder");
+        auto root = out.getChildFile ("My import folder");
+        root.deleteRecursively(); // left by an earlier run
+        auto games = root.getChildFile ("Game music"), deep = games.getChildFile ("Battle"), empty = root.getChildFile ("Empty");
+        deep.createDirectory();
+        empty.createDirectory();
+        auto a = root.getChildFile ("Top.mp3"), b = deep.getChildFile ("Deep.flac"), twin = games.getChildFile ("Same as top.mp3");
+        files[0].copyFileTo (a);
+        files[1].copyFileTo (b);
+        files[0].copyFileTo (twin);
+        root.getChildFile ("notes.txt").replaceWithText ("not a song");
+
+        s.newProject();
+        settings.setValue ("importFolder", root.getFullPathName());
+        auto listed = [&] (const File& f) { return lib.findRow (f.getFullPathName()).has_value(); };
+        check (waitFor ([&] { return listed (a) && listed (empty); }, 15), "the import folder shows its songs and its subfolders, even an empty one");
+        check (listed (games) && ! listed (deep) && ! listed (twin), "a subfolder starts closed");
+        lib.setFolderOpen (games, true);
+        lib.setFolderOpen (deep, true);
+        check (listed (deep) && listed (b) && listed (twin), "opening subfolders shows the songs in them, copies of the same song included");
+        check (! listed (root.getChildFile ("notes.txt")), "files that aren't audio are left out");
+
+        lib.select ({ a.getFullPathName(), b.getFullPathName() });
+        app.timeline.itemDropped ({ LibraryView::dragName, &lib, { Timeline::headerWidth, 60 } });
+        check (waitFor ([&] { return s.getTracks().size() == 2; }, 60), "songs dropped on the tracks are added");
+        check (waitFor ([&] { return listed (a) && listed (b); }, 5) && lib.getSelectedSongs().size() == 2, "and stay listed and selected");
+
+        // A drop with the mouse, aimed at the folder's row.
+        auto* tree = dynamic_cast<DragAndDropTarget*> (lib.getChildComponent (0));
+        auto drop = [&] (const StringArray& what, const File& on)
+        {
+            lib.select (what);
+            tree->itemDropped ({ LibraryView::dragName, &lib, *lib.findRow (on.getFullPathName()) - lib.getChildComponent (0)->getPosition() });
+        };
+        drop ({ a.getFullPathName() }, games);
+        auto movedA = games.getChildFile ("Top.mp3");
+        check (waitFor ([&] { return movedA.existsAsFile(); }, 5) && ! a.exists() && listed (movedA) && ! listed (a), "dropping a song on a folder moves the real file");
+        check (Session::findImported (movedA).has_value() && lib.getSelectedSongs()[0] == movedA.getFullPathName(), "it is still the same song, and still selected");
+
+        check (app.createFolder (empty, "  Drum & bass. ").isEmpty() && empty.getChildFile ("Drum & bass").isDirectory() && listed (empty.getChildFile ("Drum & bass")), "a new folder is made and shown");
+        auto made = lib.getCurrentFolder();
+        check (made == empty.getChildFile ("Drum & bass"), "and selected");
+        check (app.createFolder (empty, "drum & bass").isNotEmpty() != File::areFileNamesCaseSensitive(), "a name that is taken is refused");
+        for (auto bad : { "", "..", "a/b", "what?" })
+            check (app.createFolder (root, bad).isNotEmpty(), "the name \"" + String (bad) + "\" is refused");
+
+        check (app.moveToFolder ({}, { games }, made).isEmpty() && ! games.exists(), "a folder moves with everything in it");
+        auto newGames = made.getChildFile ("Game music"), newB = newGames.getChildFile ("Battle").getChildFile ("Deep.flac");
+        lib.setFolderOpen (made, true);
+        check (listed (newB) && Session::findImported (newB).has_value(), "its songs are still known and its subfolders still open");
+        check (app.moveToFolder ({}, { empty }, newGames).isNotEmpty() && empty.isDirectory(), "a folder can't be moved into itself");
+        check (app.renameFolder (newGames, "game music").isEmpty() && made.findChildFiles (File::findDirectories, false)[0].getFileName() == "game music", "a folder can be renamed, even just its capitals");
+        newGames = made.getChildFile ("game music");
+        newB = newGames.getChildFile ("Battle").getChildFile ("Deep.flac");
+        check (listed (newB), "and stays open");
+
+        files[1].copyFileTo (made.getChildFile ("Deep.flac"));
+        check (app.moveToFolder ({ newB.getFullPathName() }, {}, made).isNotEmpty() && newB.existsAsFile(), "a move never replaces another file");
+        check (app.deleteEmptyFolder (made).isNotEmpty() && made.isDirectory(), "a folder with something in it is never deleted");
+        check (app.createFolder (root, "Nothing").isEmpty() && app.deleteEmptyFolder (root.getChildFile ("Nothing")).isEmpty() && ! root.getChildFile ("Nothing").exists(), "an empty one can be");
+
+        auto outside = root.getChildFile ("Moved outside the app.flac");
+        newB.moveFileTo (root.getChildFile ("Deep.flac"));
+        check (waitFor ([&] { return listed (root.getChildFile ("Deep.flac")) && ! listed (newB); }, 15) && Session::findImported (root.getChildFile ("Deep.flac")).has_value(),
+               "a song moved in File Explorer is followed");
+        root.getChildFile ("Deep.flac").moveFileTo (outside);
+        check (waitFor ([&] { return listed (outside); }, 15), "and so is one that was renamed there");
+
+        auto project = out.getChildFile ("library.zeb");
+        String error;
+        check (s.saveProject (project) && s.openProject (project, error) && error.isEmpty() && s.getTracks().size() == 2, "projects still open after their songs have moved");
+
+        // Something closer to real use, for the picture.
+        empty.deleteRecursively();
+        for (auto* name : { "Battle", "Towns" }) root.getChildFile ("Pokemon").getChildFile (name).createDirectory();
+        root.getChildFile ("Mashup ideas").createDirectory();
+        files[0].copyFileTo (root.getChildFile ("Pokemon").getChildFile ("Battle").getChildFile ("Rival theme.mp3"));
+        files[1].copyFileTo (root.getChildFile ("Mashup ideas").getChildFile ("A song with a really long name that does not fit (remastered).flac"));
+        waitFor ([&] { return listed (root.getChildFile ("Mashup ideas")); }, 15);
+        for (auto* name : { "Pokemon", "Pokemon/Battle", "Mashup ideas" }) lib.setFolderOpen (root.getChildFile (name), true);
+        waitFor ([&] { return listed (root.getChildFile ("Pokemon/Battle/Rival theme.mp3")); }, 15);
+        lib.select ({ root.getChildFile ("Pokemon/Battle/Rival theme.mp3").getFullPathName() });
+        screenshot (app, out.getChildFile ("7-library.png"));
+        auto size = app.getBounds();
+        app.setSize (1120, 620);
+        screenshot (app, out.getChildFile ("7-library-small.png"));
+        app.setBounds (size);
+
+        settings.setValue ("importFolder", before);
+        check (waitFor ([&] { return listed (files[0]); }, 15) && ! listed (root), "another import folder can be chosen");
+        s.newProject();
+    }
+
     /** Stands in for YouTube's search, so the tests need no key. */
     struct PretendYouTube : Thread
     {
@@ -577,6 +675,12 @@ int runSelfTest (const StringArray& args)
         if (files.size() < 2)
             return 1;
 
+        if (args.contains ("--only-library"))
+        {
+            testLibrary (app, settings, files, out);
+            return failures;
+        }
+
         std::cout << "Import" << std::endl;
         app.importFiles ({ files[0].getFullPathName() }, 0.0, true);
         check (waitFor ([&] { return s.getTracks().size() == 1; }, 90), "first song gets its own track");
@@ -707,6 +811,7 @@ int runSelfTest (const StringArray& args)
         s.undo();
         check (s.getTracks().size() == 1, "undo takes the copies away");
 
+        testLibrary (app, settings, files, out);
         testMatching (app, out);
         testNewParts (app, out);
         s.addSong (*song, 0.0);

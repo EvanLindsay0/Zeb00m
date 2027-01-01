@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Zeb00m VERSION 0.2.0 LANGUAGES C CXX)
+project(Zeb00m VERSION 0.3.0 LANGUAGES C CXX)
 
 # The audio engine (which brings JUCE with it). Point TRACKTION_DIR at a checkout
 # of the commit in engine-version.txt, with submodules.
@@ -37,6 +37,7 @@ endif()
 target_sources(Zeb00m PRIVATE
     src/Main.cpp
     src/Instruments.cpp
+    src/Library.cpp
     src/MainComponent.cpp
     src/Matching.cpp
     src/Mp3Writer.cpp

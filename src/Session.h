@@ -38,6 +38,8 @@ public:
     static std::optional<Song> importAudio (const juce::File&, juce::String& error);
     /** The song, if this file was imported before. Quick: it doesn't read the audio. */
     static std::optional<Song> findImported (const juce::File&);
+    /** Makes findImported recognise a file that was moved or renamed. */
+    static void rememberPlace (const juce::File& source, const Song&);
     /** A song that is already in the library, from its decoded WAV. */
     static std::optional<Song> loadSong (const juce::File& wav);
     static juce::String getImportWildcard();

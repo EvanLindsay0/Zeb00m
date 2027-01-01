@@ -2,43 +2,11 @@
 
 using namespace juce;
 
-struct MainComponent::SongRow : Component
-{
-    SongRow (const String& n, const String& i) : name (n), info (i)
-    {
-        addAndMakeVisible (add);
-        addAndMakeVisible (splitButton);
-        look::makePrimary (splitButton);
-        add.setTitle ("Add " + n);
-        splitButton.setTitle ("Split " + n);
-    }
-    void paint (Graphics& g) override
-    {
-        g.setColour (look::raised.withAlpha (0.7f));
-        g.fillRoundedRectangle (getLocalBounds().withTrimmedBottom (8).toFloat(), 7.0f);
-        g.setColour (look::text);
-        g.setFont (look::font (14.0f, true));
-        g.drawText (name, 10, 7, getWidth() - 20, 20, Justification::centredLeft, true);
-        g.setColour (look::quiet);
-        g.setFont (look::font (12.5f));
-        g.drawText (info, 10, 26, getWidth() - 20, 18, Justification::centredLeft, true);
-    }
-    void resized() override
-    {
-        auto r = getLocalBounds().withTrimmedBottom (8).reduced (10, 8).removeFromBottom (32);
-        add.setBounds (r.removeFromLeft (52));
-        r.removeFromLeft (6);
-        splitButton.setBounds (r);
-    }
-    String name, info;
-    TextButton add { "Add" }, splitButton { "Split into parts" };
-};
-
 //==============================================================================
-MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p)
+MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), library (p), settings (p)
 {
     for (auto* c : std::initializer_list<Component*> { &timeline, &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut,
-                                                       &zoomFit, &position, &tempoLabel, &tempo, &keyLabel, &key, &matchNew, &songView, &importButton, &folderButton, 
+                                                       &zoomFit, &position, &tempoLabel, &tempo, &keyLabel, &key, &matchNew, &library, &addButton, &splitButton, &importButton, &folderButton, &newFolderButton,
                                                        &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel, &drumsButton, &pianoButton,
                                                        &followTempo, &followKey, &pitch, &pitchLabel, &matchInfo, &correct })
         addAndMakeVisible (c);
@@ -47,18 +15,16 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     addChildComponent (notes);
     addChildComponent (bar);
     addChildComponent (cancel);
-    songView.setViewedComponent (&songList, false);
-    songView.setScrollBarsShown (true, false);
-    songView.setWantsKeyboardFocus (false);
 
     // Buttons must not swallow the space bar, which always plays and pauses.
     for (auto* b : std::initializer_list<Component*> { &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut, &zoomFit,
-                     &importButton, &folderButton, &youtubeButton, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton,
+                     &addButton, &splitButton, &importButton, &folderButton, &newFolderButton, &youtubeButton, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton,
                      &key, &matchNew, &followTempo, &followKey, &correct })
         b->setWantsKeyboardFocus (false);
     setWantsKeyboardFocus (true);
 
     look::makePrimary (play);
+    look::makePrimary (splitButton);
     rewind.setTooltip ("Back to the start (Home)");
     play.setTooltip ("Play or pause (Space)");
     undo.setTooltip ("Undo (Ctrl+Z)");
@@ -144,11 +110,30 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
         chooseFile ("Choose a folder to watch for songs", startFolder(), {}, FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories, [this] (const File& f)
         {
             settings.setValue ("importFolder", f.getFullPathName());
-            std::erase_if (entries, [] (auto& e) { return ! e.song; });
+            ++folderVersion;
             scanImportFolder();
-            say ("Songs you put in " + f.getFileName() + " will show up in the list.");
+            say ("Songs you put in " + f.getFileName() + " and its subfolders will show up in the list.");
         });
     };
+    newFolderButton.setTooltip ("Make a folder inside the one you've picked in the list");
+    newFolderButton.onClick = [this] { askForNewFolder (library.getCurrentFolder()); };
+
+    addButton.setTooltip ("Add the picked songs at the playhead. You can also double-click a song, or drag it onto the tracks.");
+    addButton.onClick = [this] { addFromLibrary (library.getSelectedSongs(), timeline.getPlayhead()); };
+    splitButton.onClick = [this]
+    {
+        if (auto* e = findEntry (library.getSelectedSongs()[0]))
+        {
+            if (e->song && isSplit (*e->song)) showPartsMenu (*e->song, splitButton);
+            else                               showSplitMenu (*e, splitButton);
+        }
+    };
+    library.onSelectionChange = [this] { refreshLibraryButtons(); };
+    library.onDoubleClick = [this] { addButton.onClick(); };
+    library.onDropInFolder = [this] (const File& f) { moveSelection (f); };
+    library.onHoverFolder = [this] (const File& f) { say ("Move to " + f.getFileName()); };
+    library.onMenu = [this] { showLibraryMenu(); };
+    timeline.onLibraryDropped = [this] (double t) { addFromLibrary (library.getSelectedSongs(), t); };
 
     youtubeButton.onClick = [this] { showYouTube (! youtubePanel.isVisible()); };
     youtubePanel.onClose = [this] { showYouTube (false); };
@@ -219,7 +204,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     fadeIn.setTitle ("Fade in");
     fadeOut.setTitle ("Fade out");
 
-    cancel.onClick = [this] { splitter.cancel(); working = false; say ("Separation cancelled."); resized(); rebuildSongRows(); };
+    cancel.onClick = [this] { splitter.cancel(); working = false; say ("Separation cancelled."); resized(); rebuildLibrary(); };
     splitter.onProgress = [this] (const String& text, double p) { progress = p; say (text); };
     splitter.onFinished = [this] (Song s, Array<File> parts, String error)
     {
@@ -234,7 +219,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
                  + (saved == File() ? String (" The parts couldn't be saved to your Separated songs folder.") : " Saved in " + saved.getFullPathName() + "."));
         }
         resized();
-        rebuildSongRows();
+        rebuildLibrary();
     };
 
     session.onChange = [this] { timeline.rebuild(); refreshSongs(); refreshSelection(); if (onTitleChange) onTitleChange(); };
@@ -251,7 +236,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     timeline.rebuild();
     loadSplitSongs();
     scanImportFolder();
-    rebuildSongRows();
+    rebuildLibrary();
     startTimerHz (15);
     setSize (1360, 820);
 }
@@ -259,6 +244,8 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
 MainComponent::~MainComponent()
 {
     stopTimer();
+    closing = true;
+    scanner.removeAllJobs (true, 30000);
     splitter.cancel();
     decoder.removeAllJobs (true, 30000);
     session.onChange = nullptr;
@@ -428,10 +415,13 @@ void MainComponent::importFiles (const StringArray& files, double start, bool ad
                 if (! song)
                     return weak->say (error);
                 weak->listSong (File (path), *song);
+                for (auto& e : weak->entries)
+                    if (e.settled && (e.source == File (path) || (! e.inFolder && e.song && e.song->wav == song->wav)))
+                        weak->library.select ({ e.id() });
                 weak->say ("Imported " + song->name + ".");
                 if (addToTimeline)
                     weak->add (*song, {}, start);
-                weak->rebuildSongRows();
+                weak->rebuildLibrary();
             });
         });
     }
@@ -439,20 +429,18 @@ void MainComponent::importFiles (const StringArray& files, double start, bool ad
 
 void MainComponent::listSong (const File& source, const Song& song)
 {
-    // One row for each song, however many files or projects it came from.
-    auto e = std::find_if (entries.begin(), entries.end(), [&] (auto& x) { return x.source == source || (x.song && x.song->wav == song.wav); });
-    if (e == entries.end())
-        e = entries.insert (entries.end(), { source, song, song.name });
-    e->song = song;
-    e->settled = true;
-    auto keep = (size_t) std::distance (entries.begin(), e);
-    for (size_t i = entries.size(); --i > keep;)
-        if (entries[i].source == source || (entries[i].song && entries[i].song->wav == song.wav))
-        {
-            if (entries[keep].source == File())
-                entries[keep].source = entries[i].source;
-            entries.erase (entries.begin() + (int) i);
-        }
+    // Every file in the import folder has a row of its own. Other songs get one only if the folder doesn't have them.
+    auto known = std::find_if (entries.begin(), entries.end(), [&] (auto& e) { return source != File() && e.source == source; });
+    if (known != entries.end())
+        known->song = song;
+    else if (libraryRoot != File() && source.isAChildOf (libraryRoot) && source.existsAsFile())
+        entries.push_back ({ source, song, source.getFileNameWithoutExtension(), source.getSize(), source.getLastModificationTime().toMilliseconds(), true, true });
+    else if (std::none_of (entries.begin(), entries.end(), [&] (auto& e) { return e.song && e.song->wav == song.wav; }))
+        entries.push_back ({ source, song, song.name });
+
+    const bool inFolder = std::any_of (entries.begin(), entries.end(), [&] (auto& e) { return e.inFolder && e.song && e.song->wav == song.wav; });
+    if (inFolder)
+        std::erase_if (entries, [&] (auto& e) { return ! e.inFolder && e.song && e.song->wav == song.wav; });
 }
 
 void MainComponent::loadSplitSongs()
@@ -473,7 +461,7 @@ void MainComponent::loadSplitSongs()
                 return;
             for (auto& s : songs)
                 weak->listSong (File(), s);
-            weak->rebuildSongRows();
+            weak->rebuildLibrary();
             weak->listenTo (songs);
         });
     });
@@ -487,7 +475,7 @@ void MainComponent::listenTo (std::vector<Song> songs)
         {
             for (auto& s : songs)
                 SongInfo::get (s.wav);
-            MessageManager::callAsync ([weak] { if (weak != nullptr) { weak->rebuildSongRows(); weak->refreshSelection(); } });
+            MessageManager::callAsync ([weak] { if (weak != nullptr) { weak->rebuildLibrary(); weak->refreshSelection(); } });
         });
 }
 
@@ -499,7 +487,7 @@ void MainComponent::withInfo (const Song& s, std::function<void()> use)
     decoder.addJob ([weak = WeakReference<MainComponent> (this), s, use]
     {
         SongInfo::get (s.wav);
-        MessageManager::callAsync ([weak, use] { if (weak != nullptr) { use(); weak->rebuildSongRows(); } });
+        MessageManager::callAsync ([weak, use] { if (weak != nullptr) { use(); weak->rebuildLibrary(); } });
     });
 }
 
@@ -570,7 +558,7 @@ void MainComponent::showCorrections()
         if (i.bpm > 0)
             i.firstBar = std::fmod (i.firstBar, i.barLength());
         session.correct (wav, i);
-        rebuildSongRows();
+        rebuildLibrary();
     };
     auto setTempo = [fix] (double bpm) { fix ([bpm] (SongInfo& i) { i.bpm = bpm; i.steady = true; }); };
 
@@ -630,7 +618,7 @@ void MainComponent::refreshSongs()
         }
     if (added)
     {
-        rebuildSongRows();
+        rebuildLibrary();
         listenTo (unheard);
     }
 }
@@ -638,35 +626,367 @@ void MainComponent::refreshSongs()
 void MainComponent::scanImportFolder()
 {
     auto path = settings.getValue ("importFolder");
-    if (path.isEmpty())
+    if (path.isEmpty() || scanning)
         return;
     folderButton.setButtonText ("Folder: " + File (path).getFileName());
     folderButton.setTooltip (path + ". Click to change it.");
 
-    bool changed = false;
-    std::vector<std::pair<File, Song>> imported;
-    auto found = File (path).findChildFiles (File::findFiles, false, Session::getImportWildcard());
-    for (auto& f : found)
+    std::set<String> known;
+    for (auto& e : entries)
+        if (e.inFolder && e.settled)
+            known.insert (e.source.getFullPathName());
+
+    // Away from the window, because a big folder or a slow disk takes a while to read.
+    scanning = true;
+    scanner.addJob ([this, weak = WeakReference<MainComponent> (this), root = File (path), known, version = folderVersion]
     {
-        auto e = std::find_if (entries.begin(), entries.end(), [&] (auto& x) { return x.source == f; });
-        if (e == entries.end())
-            entries.push_back ({ f, {}, f.getFileNameWithoutExtension(), f.getSize(), false });
-        else if (! e->settled)
+        const auto began = Time::getMillisecondCounter();
+        auto found = FolderContents::read (root, known, closing);
+        const auto took = Time::getMillisecondCounter() - began;
+        MessageManager::callAsync ([weak, root, found, version, took]
         {
-            // Listed only once its size holds still, so a half-copied file is never decoded.
-            auto size = f.getSize();
-            e->settled = size == e->size && size > 0;
-            e->size = size;
-            changed = changed || e->settled;
-            if (e->settled)
-                if (auto song = Session::findImported (f))
-                    imported.push_back ({ f, *song });
+            if (weak == nullptr)
+                return;
+            weak->scanning = false;
+            weak->nextScan = Time::getMillisecondCounter() + jmax (2000u, took * 10);
+            if (version == weak->folderVersion)
+                weak->showFolder (root, found);
+            else
+                weak->scanImportFolder(); // something moved in the meantime
+        });
+    });
+}
+
+void MainComponent::showFolder (const File& root, FolderContents found)
+{
+    bool changed = root != libraryRoot || found.exists != rootFound || found.folders != folders;
+    libraryRoot = root;
+    rootFound = found.exists;
+    folders = std::move (found.folders);
+
+    std::map<String, Entry> before;
+    std::vector<Entry> now, elsewhere;
+    for (auto& e : entries)
+        if (e.inFolder) before[e.source.getFullPathName()] = e;
+        else            elsewhere.push_back (e);
+
+    std::vector<FolderContents::Found> fresh;
+    for (auto& f : found.files)
+    {
+        auto known = before.find (f.file.getFullPathName());
+        if (known == before.end())
+        {
+            fresh.push_back (f);
+            continue;
+        }
+        auto e = known->second;
+        before.erase (known);
+        if (e.size == f.size && e.modified == f.modified)
+        {
+            // Listed only once it holds still, so a half-copied file is never decoded.
+            if (! e.settled && f.size > 0)
+            {
+                e.settled = changed = true;
+                if (! e.song) e.song = f.song;
+            }
+        }
+        else
+        {
+            changed = changed || e.settled;
+            e = { f.file, {}, e.name, f.size, f.modified, false, true };
+        }
+        now.push_back (e);
+    }
+    changed = changed || ! before.empty();
+
+    for (auto& f : fresh)
+    {
+        // A file that was moved or renamed outside the app is still the same song.
+        auto moved = std::find_if (before.begin(), before.end(), [&] (auto& b)
+        {
+            auto& e = b.second;
+            return e.settled && e.size == f.size && e.modified == f.modified
+                && (e.source.getFileName() == f.file.getFileName() || e.source.getParentDirectory() == f.file.getParentDirectory());
+        });
+        Entry e { f.file, {}, f.file.getFileNameWithoutExtension(), f.size, f.modified, false, true };
+        if (moved != before.end())
+        {
+            e.song = moved->second.song;
+            e.settled = true;
+            if (e.song)
+                Session::rememberPlace (f.file, *e.song);
+            before.erase (moved);
+        }
+        now.push_back (e);
+    }
+
+    // Songs whose file has gone stay in the list if they are in use or already split.
+    const auto inProject = session.getSongsInProject();
+    for (auto& [path, e] : before)
+        if (e.song && (isSplit (*e.song) || std::any_of (inProject.begin(), inProject.end(), [&, &gone = e] (auto& s) { return s.wav == gone.song->wav; })))
+            elsewhere.push_back ({ File(), e.song, e.song->name });
+
+    std::set<String> listed;
+    for (auto& e : now)
+        if (e.song) listed.insert (e.song->wav.getFullPathName());
+    entries = std::move (now);
+    for (auto& e : elsewhere)
+        if (e.song && listed.insert (e.song->wav.getFullPathName()).second)
+            entries.push_back (e);
+
+    if (changed)
+        rebuildLibrary();
+}
+
+//==============================================================================
+namespace
+{
+    /** The name as it can be used for a folder, or what is wrong with it. */
+    String checkFolderName (String& name)
+    {
+        name = name.trim().trimCharactersAtEnd (". ");
+        if (name.isEmpty())
+            return "Type a name for the folder.";
+        if (name != File::createLegalFileName (name) || name.startsWithChar ('.'))
+            return "A folder name can't start with a dot or contain any of these: \\ / : * ? \" < > |";
+        return {};
+    }
+}
+
+String MainComponent::createFolder (const File& parent, const String& wanted)
+{
+    auto name = wanted;
+    if (auto wrong = checkFolderName (name); wrong.isNotEmpty())
+        return wrong;
+    auto f = parent.getChildFile (name);
+    if (f.exists())
+        return parent.getFileName() + " already has something called " + name + ".";
+    if (! parent.isDirectory() || f.createDirectory().failed())
+        return "Couldn't make the folder " + name + ".";
+    ++folderVersion;
+    folders.push_back (f);
+    library.select ({ f.getFullPathName() });
+    rebuildLibrary();
+    scanImportFolder();
+    return {};
+}
+
+String MainComponent::renameFolder (const File& folder, const String& wanted)
+{
+    auto name = wanted;
+    if (auto wrong = checkFolderName (name); wrong.isNotEmpty())
+        return wrong;
+    auto to = folder.getSiblingFile (name);
+    if (to.getFullPathName() == folder.getFullPathName())
+        return {};
+    if (to.exists() && to != folder) // they are equal when only capitals change
+        return folder.getParentDirectory().getFileName() + " already has something called " + name + ".";
+    if (! folder.moveFileTo (to))
+        return "Couldn't rename " + folder.getFileName() + ". Something in it may be open in another program.";
+    folderChanged (folder, to);
+    rebuildLibrary();
+    scanImportFolder();
+    return {};
+}
+
+String MainComponent::deleteEmptyFolder (const File& folder)
+{
+    if (folder.getNumberOfChildFiles (File::findFilesAndDirectories) > 0)
+        return folder.getFileName() + " isn't empty. Move what is in it somewhere else first.";
+    if (! folder.deleteFile())
+        return "Couldn't delete " + folder.getFileName() + ".";
+    ++folderVersion;
+    std::erase (folders, folder);
+    rebuildLibrary();
+    scanImportFolder();
+    return {};
+}
+
+String MainComponent::moveToFolder (const StringArray& songs, const Array<File>& movedFolders, const File& target)
+{
+    // A song inside a folder that moves too goes along with it.
+    auto travels = [&] (const File& f) { return std::any_of (movedFolders.begin(), movedFolders.end(), [&] (auto& d) { return f.isAChildOf (d); }); };
+    Array<File> moving;
+    StringArray problems;
+    for (auto& d : movedFolders)
+        if (! travels (d))
+            moving.add (d);
+    for (auto& id : songs)
+        if (auto* e = findEntry (id))
+        {
+            if (! e->inFolder)               problems.add (e->name + " isn't in your import folder, so it can't be moved.");
+            else if (! travels (e->source))  moving.add (e->source);
+        }
+
+    int moved = 0;
+    for (auto& from : moving)
+    {
+        auto to = target.getChildFile (from.getFileName());
+        if (from.getParentDirectory() == target)
+            continue;
+        if (target == from || target.isAChildOf (from))
+            problems.add ("A folder can't go inside itself.");
+        else if (to.exists())
+            problems.add (target.getFileName() + " already has something called " + from.getFileName() + ".");
+        else if (! from.moveFileTo (to))
+            problems.add ("Couldn't move " + from.getFileName() + ". It may be open in another program.");
+        else
+        {
+            folderChanged (from, to);
+            ++moved;
         }
     }
-    for (auto& [file, song] : imported)
-        listSong (file, song);
-    if (std::erase_if (entries, [&] (auto& e) { return ! e.song && ! found.contains (e.source); }) > 0 || changed)
-        rebuildSongRows();
+    if (moved > 0)
+    {
+        say ("Moved " + (moved == 1 ? moving.size() == 1 ? moving[0].getFileName() : String ("1 item") : String (moved) + " items") + " to " + target.getFileName() + ".");
+        rebuildLibrary();
+        scanImportFolder();
+    }
+    return problems.isEmpty() ? String() : problems[0] + (problems.size() > 1 ? " " + String (problems.size() - 1) + " more couldn't be moved." : String());
+}
+
+void MainComponent::folderChanged (const File& from, const File& to)
+{
+    ++folderVersion;
+    auto moved = [&] (const File& f)
+    {
+        return f == from || f.isAChildOf (from) ? File (to.getFullPathName() + f.getFullPathName().substring (from.getFullPathName().length())) : f;
+    };
+    for (auto& f : folders)
+        f = moved (f);
+    for (auto& e : entries)
+        if (auto f = moved (e.source); e.inFolder && f.getFullPathName() != e.source.getFullPathName())
+        {
+            e.source = f;
+            if (e.song)
+                Session::rememberPlace (f, *e.song);
+        }
+    library.pathChanged (from, to);
+}
+
+void MainComponent::moveSelection (const File& target)
+{
+    if (auto problem = moveToFolder (library.getSelectedSongs(), library.getSelectedFolders(), target); problem.isNotEmpty())
+        say (problem);
+}
+
+void MainComponent::askForName (const String& title, const String& name, const String& button, std::function<void (const String&)> use)
+{
+    auto* w = new AlertWindow (title, {}, MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", name);
+    w->addButton (button, 1, KeyPress (KeyPress::returnKey));
+    w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+    w->enterModalState (true, ModalCallbackFunction::create ([weak = WeakReference<MainComponent> (this), w, use] (int result)
+    {
+        if (weak == nullptr)
+            return;
+        if (result == 1)
+            use (w->getTextEditorContents ("name"));
+        weak->grabKeyboardFocus();
+    }), true);
+    if (auto* t = w->getTextEditor ("name"))
+    {
+        t->grabKeyboardFocus();
+        t->selectAll();
+    }
+}
+
+void MainComponent::askForNewFolder (const File& parent, std::function<void (const File&)> then)
+{
+    if (parent == File() || ! rootFound)
+        return say ("Choose your import folder first. New folders go inside it.");
+    askForName ("New folder in " + parent.getFileName(), {}, "Create", [this, parent, then] (const String& name)
+    {
+        if (auto problem = createFolder (parent, name); problem.isNotEmpty())
+            return say (problem);
+        auto made = library.getCurrentFolder();
+        say ("Made the folder " + made.getFileName() + ". Drag songs onto it to move them there.");
+        if (then) then (made);
+    });
+}
+
+void MainComponent::showLibraryMenu()
+{
+    const auto songs = library.getSelectedSongs();
+    const auto picked = library.getSelectedFolders();
+    const auto current = library.getCurrentFolder();
+    auto* song = songs.size() == 1 && picked.isEmpty() ? findEntry (songs[0]) : nullptr;
+    const bool movable = ! picked.isEmpty() || std::any_of (songs.begin(), songs.end(), [this] (auto& id) { auto* e = findEntry (id); return e != nullptr && e->inFolder; });
+
+    PopupMenu m;
+    if (! songs.isEmpty())
+        m.addItem ("Add at the playhead", [this, songs] { addFromLibrary (songs, timeline.getPlayhead()); });
+    if (song != nullptr)
+        m.addItem (splitButton.getButtonText() + "...", splitButton.isEnabled(), false, [this] { splitButton.onClick(); });
+    if (movable)
+    {
+        PopupMenu to;
+        to.addItem ("New folder...", [this, songs, picked]
+        {
+            askForNewFolder (libraryRoot, [this, songs, picked] (const File& made)
+            {
+                if (auto problem = moveToFolder (songs, picked, made); problem.isNotEmpty())
+                    say (problem);
+            });
+        });
+        to.addSeparator();
+        auto offer = [&] (const File& f, int depth)
+        {
+            to.addItem (String::repeatedString ("    ", depth) + f.getFileName(), [this, songs, picked, f]
+            {
+                if (auto problem = moveToFolder (songs, picked, f); problem.isNotEmpty())
+                    say (problem);
+            });
+        };
+        offer (libraryRoot, 0);
+        auto sorted = folders;
+        std::sort (sorted.begin(), sorted.end(), [] (auto& a, auto& b) { return a.getFullPathName().compareNatural (b.getFullPathName()) < 0; });
+        for (auto& f : sorted)
+            offer (f, StringArray::fromTokens (f.getRelativePathFrom (libraryRoot), File::getSeparatorString(), {}).size());
+        m.addSubMenu ("Move to", to);
+    }
+    m.addSeparator();
+    if (songs.isEmpty() && current != File())
+        m.addItem ("New folder inside...", [this, current] { askForNewFolder (current); });
+    if (songs.isEmpty() && picked.size() == 1)
+    {
+        m.addItem ("Rename...", [this, f = picked[0]]
+        {
+            askForName ("Rename " + f.getFileName(), f.getFileName(), "Rename", [this, f] (const String& name)
+            {
+                if (auto problem = renameFolder (f, name); problem.isNotEmpty())
+                    say (problem);
+            });
+        });
+        m.addItem ("Delete empty folder", [this, f = picked[0]]
+        {
+            auto problem = deleteEmptyFolder (f);
+            say (problem.isEmpty() ? "Deleted the empty folder " + f.getFileName() + "." : problem);
+        });
+    }
+    if (song != nullptr && song->inFolder)
+        m.addItem ("Show in File Explorer", [f = song->source] { f.revealToUser(); });
+    else if (songs.isEmpty() && current != File())
+        m.addItem ("Show in File Explorer", [current] { current.revealToUser(); });
+    m.showMenuAsync (PopupMenu::Options().withMousePosition());
+}
+
+const MainComponent::Entry* MainComponent::findEntry (const String& id) const
+{
+    auto e = std::find_if (entries.begin(), entries.end(), [&] (auto& x) { return id.isNotEmpty() && x.id() == id; });
+    return e == entries.end() ? nullptr : &*e;
+}
+
+bool MainComponent::isSplit (const Song& s)
+{
+    return ! StemSplitter::findParts (s, StemSplitter::Kind::best).isEmpty() || ! StemSplitter::findParts (s, StemSplitter::Kind::withPianoAndGuitar).isEmpty();
+}
+
+void MainComponent::addFromLibrary (const StringArray& songs, double start)
+{
+    for (auto& id : songs)
+        if (auto* e = findEntry (id))
+            withSong (Entry (*e), [this, start] (const Song& s) { add (s, {}, start); });
 }
 
 void MainComponent::withSong (const Entry& entry, std::function<void (const Song&)> use)
@@ -690,7 +1010,7 @@ void MainComponent::withSong (const Entry& entry, std::function<void (const Song
             weak->listSong (source, *song);
             weak->say ("Imported " + song->name + ".");
             use (*song);
-            weak->rebuildSongRows();
+            weak->rebuildLibrary();
         });
     });
 }
@@ -753,52 +1073,42 @@ void MainComponent::split (const Song& s, StemSplitter::Kind kind)
     progress = -1;
     say ("Splitting " + s.name);
     resized();
-    rebuildSongRows();
+    rebuildLibrary();
 }
 
-void MainComponent::rebuildSongRows()
+void MainComponent::rebuildLibrary()
 {
-    // Deferred, because a row's own button can be what caused this.
-    MessageManager::callAsync ([weak = WeakReference<MainComponent> (this)]
+    libraryStale = ! library.canShow(); // the timer tries again once the mouse lets go
+    if (libraryStale)
+        return;
+    LibraryView::Contents c { libraryRoot, rootFound, folders, {} };
+    for (auto& e : entries)
     {
-        if (weak == nullptr)
-            return;
-        auto& m = *weak;
-        m.rows.clear();
-        int y = 0;
-        for (size_t i = 0; i < m.entries.size(); ++i)
+        if (! e.settled)
+            continue;
+        auto info = e.source.getFileExtension().substring (1).toUpperCase();
+        if (e.song)
         {
-            auto& e = m.entries[i];
-            if (! e.settled)
-                continue;
-            auto secs = e.song ? roundToInt (e.song->length) : 0;
-            const bool hasParts = e.song && (! StemSplitter::findParts (*e.song, StemSplitter::Kind::best).isEmpty()
-                                             || ! StemSplitter::findParts (*e.song, StemSplitter::Kind::withPianoAndGuitar).isEmpty());
-            auto heard = e.song ? SongInfo::load (e.song->wav).value_or (SongInfo()).describe() : String();
-            auto* row = m.rows.add (new SongRow (e.name, e.song ? String (secs / 60) + ":" + String (secs % 60).paddedLeft ('0', 2) + (heard.isEmpty() ? "" : ", " + heard)
-                                                                : String ("In your import folder")));
-            row->add.onClick = [&m, e] { m.withSong (e, [&m] (const Song& s) { m.add (s, {}, m.timeline.getPlayhead()); }); };
-            if (hasParts)
-            {
-                row->splitButton.setButtonText ("Add parts");
-                row->splitButton.setTitle ("Add parts of " + e.name);
-                row->splitButton.onClick = [&m, song = *e.song, row] { m.showPartsMenu (song, row->splitButton); };
-            }
-            else
-            {
-                row->splitButton.onClick = [&m, e, row] { m.showSplitMenu (e, row->splitButton); };
-                row->splitButton.setEnabled (! m.working);
-            }
-            for (auto* b : { &row->add, &row->splitButton })
-                b->setWantsKeyboardFocus (false);
-            row->setBounds (0, y, m.songView.getMaximumVisibleWidth(), 98);
-            y += 98;
-            m.songList.addAndMakeVisible (row);
+            const auto secs = roundToInt (e.song->length);
+            const auto heard = SongInfo::load (e.song->wav).value_or (SongInfo()).describe();
+            info = String (secs / 60) + ":" + String (secs % 60).paddedLeft ('0', 2) + (heard.isEmpty() ? "" : ", " + heard) + (isSplit (*e.song) ? ", split" : "");
         }
-        m.songList.setSize (m.songView.getMaximumVisibleWidth(), jmax (1, y));
-        for (auto* r : m.rows)
-            r->setSize (m.songView.getMaximumVisibleWidth(), 98);
-    });
+        c.songs.push_back ({ e.id(), e.name, info, e.inFolder ? e.source.getParentDirectory() : File() });
+    }
+    auto byName = [] (const String& a, const String& b) { return a.compareNatural (b) < 0; };
+    std::sort (c.folders.begin(), c.folders.end(), [&] (auto& a, auto& b) { return byName (a.getFullPathName(), b.getFullPathName()); });
+    std::sort (c.songs.begin(), c.songs.end(), [&] (auto& a, auto& b) { return byName (a.name, b.name); });
+    library.show (c);
+}
+
+void MainComponent::refreshLibraryButtons()
+{
+    const auto songs = library.getSelectedSongs();
+    auto* one = songs.size() == 1 ? findEntry (songs[0]) : nullptr;
+    const bool parts = one != nullptr && one->song && isSplit (*one->song);
+    addButton.setEnabled (! songs.isEmpty());
+    splitButton.setButtonText (parts ? "Add parts" : "Split into parts");
+    splitButton.setEnabled (parts || (one != nullptr && ! working));
 }
 
 //==============================================================================
@@ -868,7 +1178,9 @@ void MainComponent::timerCallback()
         tempo.setText (String (session.getBpm()), false);
     if (t.isPlaying() && t.getPosition() >= te::TimePosition() + session.edit->getLength() + te::TimeDuration::fromSeconds (0.5))
         t.stop (false, false);
-    if (++tick % 30 == 0)
+    if (libraryStale)
+        rebuildLibrary();
+    if (++tick % 15 == 0 && Time::getMillisecondCounter() >= nextScan)
         scanImportFolder();
 }
 
@@ -945,7 +1257,7 @@ void MainComponent::resized()
     auto r = getLocalBounds();
     headerArea = r.removeFromTop (60);
     statusArea = r.removeFromBottom (34);
-    sidebarArea = r.removeFromLeft (248);
+    sidebarArea = r.removeFromLeft (272);
     if (youtubePanel.isVisible())
         youtubePanel.setBounds (r.removeFromRight (jlimit (340, 410, getWidth() * 3 / 10)));
     panelArea = r.removeFromBottom (panelHeight());
@@ -971,16 +1283,18 @@ void MainComponent::resized()
     addTitleArea = adders.removeFromTop (34);
     drumsButton.setBounds (adders.removeFromTop (38).removeFromLeft (adders.getWidth() / 2 - 4));
     pianoButton.setBounds (drumsButton.getBounds().withX (drumsButton.getRight() + 8));
-    auto buttons = s.removeFromBottom (138);
-    importButton.setBounds (buttons.removeFromTop (38));
-    buttons.removeFromTop (8);
-    folderButton.setBounds (buttons.removeFromTop (38));
-    buttons.removeFromTop (8);
-    youtubeButton.setBounds (buttons.removeFromTop (38));
-    songView.setBounds (s.withTrimmedBottom (8));
-    songList.setSize (songView.getMaximumVisibleWidth(), songList.getHeight());
-    for (auto* row : rows)
-        row->setSize (songView.getMaximumVisibleWidth(), 98);
+    auto pair = [&s] (Component& left, int w, Component& other)
+    {
+        auto row = s.removeFromBottom (36);
+        left.setBounds (row.removeFromLeft (w));
+        other.setBounds (row.withTrimmedLeft (8));
+        s.removeFromBottom (8);
+    };
+    pair (importButton, s.getWidth() / 2 - 4, youtubeButton);
+    pair (folderButton, s.getWidth() - 104, newFolderButton);
+    s.removeFromBottom (6);
+    pair (addButton, 72, splitButton);
+    library.setBounds (s);
 
     auto p = panelArea.reduced (16, 0);
     auto tools = p.removeFromTop (56).withSizeKeepingCentre (p.getWidth(), 36);
