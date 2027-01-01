@@ -1,7 +1,5 @@
 #pragma once
-#include <JuceHeader.h>
-
-namespace te = tracktion;
+#include "Instruments.h"
 
 /** A song that has been decoded into the app's audio library. */
 struct Song
@@ -53,7 +51,21 @@ public:
     void undo();
     void redo();
 
-    te::WaveAudioClip* getClip (te::EditItemID) const;
+    // New parts
+    /** Adds a track that plays the instrument, with an empty pattern on it. */
+    te::EditItemID addInstrument (Instrument, double startSeconds);
+    te::EditItemID addPattern (te::AudioTrack&, double startSeconds);
+    /** The stretch of beats that repeats for as long as the clip lasts. */
+    void setPatternLength (te::EditItemID, double beats);
+    /** Everything after this can be undone in one go. */
+    void startStep();
+    /** Plays one note straight away, until stopPreview. */
+    void preview (te::EditItemID clip, int pitch, int velocity);
+    void stopPreview (te::EditItemID clip);
+
+    te::Clip* getClip (te::EditItemID) const;
+    te::WaveAudioClip* getAudioClip (te::EditItemID) const;
+    te::MidiClip* getPattern (te::EditItemID) const;
     juce::Array<te::AudioTrack*> getTracks() const;
 
     double getBpm() const;
@@ -69,9 +81,9 @@ public:
 
 private:
     std::shared_ptr<te::EditRenderer::Handle> exportHandle;
-    void startStep();
     void changed();
     void adopt (std::unique_ptr<te::Edit>, const juce::File&);
+    te::MidiClip* insertPattern (te::AudioTrack&, Instrument, double startSeconds);
     te::WaveAudioClip* insertClip (te::AudioTrack&, const juce::String& name, const juce::File&, te::ClipPosition);
     JUCE_DECLARE_WEAK_REFERENCEABLE (Session)
 };

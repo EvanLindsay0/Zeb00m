@@ -18,9 +18,14 @@ add_subdirectory("${TRACKTION_DIR}/modules" tracktion EXCLUDE_FROM_ALL)
 juce_add_gui_app(Zeb00m PRODUCT_NAME "Zeb00m" COMPANY_NAME "Zeb00m" BUNDLE_ID "app.zeb00m")
 juce_generate_juce_header(Zeb00m)
 
+file(GLOB PIANO_NOTES CONFIGURE_DEPENDS assets/piano/*.ogg)
+juce_add_binary_data(Zeb00mSounds SOURCES ${PIANO_NOTES})
+
 target_sources(Zeb00m PRIVATE
     src/Main.cpp
+    src/Instruments.cpp
     src/MainComponent.cpp
+    src/NoteEditor.cpp
     src/SelfTest.cpp
     src/Session.cpp
     src/StemSplitter.cpp
@@ -35,6 +40,7 @@ target_compile_definitions(Zeb00m PRIVATE
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1)
 
 target_link_libraries(Zeb00m PRIVATE
+    Zeb00mSounds
     tracktion::tracktion_core
     tracktion::tracktion_engine
     tracktion::tracktion_graph

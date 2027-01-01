@@ -10,9 +10,9 @@ namespace look
     inline juce::Colour forPart (const juce::String& clipName)
     {
         if (clipName == "Vocals") return juce::Colour (0xfff3bd55);
-        if (clipName == "Drums")  return juce::Colour (0xffa9c8ff);
+        if (clipName == "Drums" || clipName == "Drum pattern")  return juce::Colour (0xffa9c8ff);
         if (clipName == "Bass")   return juce::Colour (0xff6f9bf5);
-        if (clipName == "Piano")  return juce::Colour (0xfff59a78);
+        if (clipName == "Piano" || clipName == "Piano part")  return juce::Colour (0xfff59a78);
         if (clipName == "Guitar") return juce::Colour (0xffe3a6d8);
         if (clipName == "Other")  return juce::Colour (0xffb7b7b0);
         return juce::Colour (0xffd9d9d3);
@@ -38,6 +38,10 @@ namespace look
             setColour (TextEditor::textColourId, text);
             setColour (TextEditor::outlineColourId, line);
             setColour (TextEditor::focusedOutlineColourId, text);
+            setColour (ComboBox::backgroundColourId, ground);
+            setColour (ComboBox::textColourId, text);
+            setColour (ComboBox::outlineColourId, line);
+            setColour (ComboBox::arrowColourId, quiet);
             setColour (Slider::trackColourId, text);
             setColour (Slider::backgroundColourId, line);
             setColour (Slider::thumbColourId, text);

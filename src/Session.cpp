@@ -17,6 +17,7 @@ namespace
 
 Session::Session() : engine ("Zeb00m", std::make_unique<te::UIBehaviour>(), std::make_unique<Behaviour>())
 {
+    engine.getPluginManager().createBuiltInType<InstrumentPlugin>();
     newProject();
 }
 
@@ -202,10 +203,9 @@ void Session::redo()        { edit->redo(); changed(); }
 
 Array<te::AudioTrack*> Session::getTracks() const   { return te::getAudioTracks (*edit); }
 
-te::WaveAudioClip* Session::getClip (te::EditItemID id) const
-{
-    return dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*edit, id));
-}
+te::Clip* Session::getClip (te::EditItemID id) const                { return te::findClipForID (*edit, id); }
+te::WaveAudioClip* Session::getAudioClip (te::EditItemID id) const  { return dynamic_cast<te::WaveAudioClip*> (getClip (id)); }
+te::MidiClip* Session::getPattern (te::EditItemID id) const         { return dynamic_cast<te::MidiClip*> (getClip (id)); }
 
 te::WaveAudioClip* Session::insertClip (te::AudioTrack& track, const String& name, const File& file, te::ClipPosition pos)
 {
@@ -277,6 +277,85 @@ void Session::replaceWithParts (const Song& song, const Array<File>& parts)
     changed();
 }
 
+//==============================================================================
+te::MidiClip* Session::insertPattern (te::AudioTrack& track, Instrument instrument, double start)
+{
+    const bool drums = instrument == Instrument::drums;
+    const auto length = 16.0 * getBeatLength(); // four bars
+    auto clip = track.insertMIDIClip (drums ? "Drum pattern" : "Piano part", { at (start), lasting (length) }, nullptr);
+    if (clip != nullptr)
+        clip->setLoopRangeBeats ({ te::BeatPosition(), te::BeatDuration::fromBeats (drums ? 4.0 : 16.0) });
+    return clip.get();
+}
+
+te::EditItemID Session::addInstrument (Instrument instrument, double start)
+{
+    startStep();
+    auto track = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+    if (track == nullptr)
+        return {};
+
+    StringArray taken;
+    for (auto t : getTracks())
+        taken.add (t->getName());
+    const String base = instrument == Instrument::drums ? "New drums" : "New piano";
+    auto name = base;
+    for (int n = 2; taken.contains (name); ++n)
+        name = base + " " + String (n);
+    track->setName (name);
+    track->pluginList.insertPlugin (InstrumentPlugin::createState (instrument), 0); // before the track's volume
+    auto clip = insertPattern (*track, instrument, start);
+    changed();
+    return clip != nullptr ? clip->itemID : te::EditItemID();
+}
+
+te::EditItemID Session::addPattern (te::AudioTrack& track, double start)
+{
+    auto instrument = InstrumentPlugin::on (track);
+    if (instrument == Instrument::none)
+        return {};
+    startStep();
+    auto end = 1e9;
+    for (auto c : track.getClips())
+        if (auto s = c->getPosition().getStart().inSeconds(); s > start + 0.01)
+            end = jmin (end, s);
+    auto clip = insertPattern (track, instrument, start);
+    if (clip != nullptr && clip->getPosition().getEnd().inSeconds() > end)
+        clip->setEnd (at (end), true); // stops at the next clip instead of playing over it
+    changed();
+    return clip != nullptr ? clip->itemID : te::EditItemID();
+}
+
+void Session::setPatternLength (te::EditItemID id, double beats)
+{
+    auto c = getPattern (id);
+    if (c == nullptr || beats <= 0)
+        return;
+    startStep();
+    c->setLoopRangeBeats ({ te::BeatPosition(), te::BeatDuration::fromBeats (beats) });
+    if (auto needed = beats * getBeatLength(); c->getPosition().getLength().inSeconds() < needed - 1e-6)
+        c->setLength (lasting (needed), true); // so the whole pattern can be heard
+    changed();
+}
+
+void Session::preview (te::EditItemID id, int pitch, int velocity)
+{
+    if (auto c = getPattern (id); c != nullptr && ! isExporting())
+        if (auto t = c->getAudioTrack())
+        {
+            edit->getTransport().ensureContextAllocated();
+            t->playGuideNote (pitch, te::MidiChannel (1), velocity, true, true, false);
+        }
+}
+
+void Session::stopPreview (te::EditItemID id)
+{
+    if (auto c = getPattern (id))
+        if (auto t = c->getAudioTrack())
+            t->turnOffGuideNotes();
+}
+
+//==============================================================================
 void Session::moveClips (const std::vector<te::EditItemID>& ids, double delta, int trackDelta)
 {
     auto tracks = getTracks();
@@ -295,6 +374,12 @@ void Session::moveClips (const std::vector<te::EditItemID>& ids, double delta, i
 
     delta = jmax (delta, -earliest);
     trackDelta = jlimit (-top, tracks.size() - 1 - bottom, trackDelta);
+    // Notes only make sense to the instrument they were written for, and songs have no business on its track.
+    for (auto id : ids)
+        if (auto c = getClip (id); c != nullptr && trackDelta != 0)
+            if (auto from = dynamic_cast<te::AudioTrack*> (c->getTrack()))
+                if (InstrumentPlugin::on (*from) != InstrumentPlugin::on (*tracks[tracks.indexOf (from) + trackDelta]))
+                    trackDelta = 0;
     if (std::abs (delta) < 1e-9 && trackDelta == 0)
         return;
 
@@ -317,8 +402,27 @@ void Session::trimClip (te::EditItemID id, bool leftEdge, double time)
         return;
     auto pos = c->getPosition();
     auto start = pos.getStart().inSeconds(), end = pos.getEnd().inSeconds(), offset = pos.getOffset().inSeconds();
-    auto sourceLength = c->getAudioFile().getLength();
     startStep();
+    if (auto pattern = getPattern (id))
+    {
+        // A pattern repeats in both directions, so either edge can be pulled out as far as you like.
+        if (leftEdge)
+        {
+            auto s = jlimit (0.0, end - 0.05, time);
+            auto repeat = pattern->getLoopLengthBeats().inBeats() * getBeatLength();
+            auto o = offset + s - start;
+            if (repeat > 0)
+                o = std::fmod (std::fmod (o, repeat) + repeat, repeat);
+            if (repeat - o < 1e-6)
+                o = 0;
+            c->setPosition ({ { at (s), at (end) }, lasting (o) });
+        }
+        else
+            c->setPosition ({ { at (start), at (jmax (start + 0.05, time)) }, lasting (offset) });
+        return changed();
+    }
+
+    auto sourceLength = getAudioClip (id) != nullptr ? getAudioClip (id)->getAudioFile().getLength() : end - start;
     if (leftEdge)
     {
         auto s = jlimit (jmax (0.0, start - offset), end - 0.05, time);
@@ -384,14 +488,14 @@ void Session::deleteClips (const std::vector<te::EditItemID>& ids)
 void Session::setClipGain (const std::vector<te::EditItemID>& ids, float db)
 {
     for (auto id : ids)
-        if (auto c = getClip (id))
+        if (auto c = getAudioClip (id))
             c->setGainDB (db);
 }
 
 void Session::setClipFade (const std::vector<te::EditItemID>& ids, bool fadeIn, double seconds)
 {
     for (auto id : ids)
-        if (auto c = getClip (id))
+        if (auto c = getAudioClip (id))
             fadeIn ? c->setFadeIn (lasting (seconds)) : c->setFadeOut (lasting (seconds));
 }
 
@@ -474,6 +578,9 @@ void Session::exportWav (const File& file, std::function<void (String, float)> f
     p.canRenderInMono = false;
     p.useMasterPlugins = true;
     p.checkNodesForAudio = false;
+    for (auto t : getTracks())
+        if (InstrumentPlugin::on (*t) != Instrument::none)
+            p.endAllowance = lasting (4.0); // lets the last notes ring out, and stops early once they have
 
     exportHandle = te::EditRenderer::render (p, [weak = WeakReference<Session> (this), temp, file, finished] (tl::expected<File, std::string> result)
     {
