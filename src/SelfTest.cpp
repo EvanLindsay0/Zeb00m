@@ -452,6 +452,20 @@ int runSelfTest (const StringArray& args)
         else
             std::cout << "Play: skipped, this machine has no speakers" << std::endl;
 
+        std::cout << "Arrow keys" << std::endl;
+        app.timeline.select ({ clipOn (1)->itemID });
+        const auto before = startOf (1), beat = s.getBeatLength();
+        app.keyPressed (KeyPress (KeyPress::rightKey));
+        check (std::abs (startOf (1) - before - beat) < 0.001, "right moves the clip one beat later");
+        app.keyPressed (KeyPress (KeyPress::rightKey, ModifierKeys::shiftModifier, 0));
+        check (std::abs (startOf (1) - before - 5.0 * beat) < 0.001, "Shift and right moves it a bar");
+        app.keyPressed (KeyPress (KeyPress::leftKey));
+        check (std::abs (startOf (1) - before - 4.0 * beat) < 0.001, "left moves it back");
+        for (int i = 0; i < 3; ++i)
+            s.undo();
+        check (std::abs (startOf (1) - before) < 0.001, "each press can be undone");
+        app.timeline.select ({});
+
         std::cout << "Save and reopen" << std::endl;
         auto project = out.getChildFile ("elsewhere").getChildFile ("test.zeb");
         project.getParentDirectory().createDirectory();
@@ -535,6 +549,21 @@ int runSelfTest (const StringArray& args)
                 s.undo();
                 check (s.getTracks().size() == 1, "undo brings the whole song back");
                 check (! StemSplitter::findParts (*song, kind).isEmpty(), "the parts stay on disk, so splitting again is instant");
+
+                auto folder = StemSplitter::getSavedFolder (*song, kind);
+                check (folder.getParentDirectory().getFileName() == "Separated songs" && folder.getNumberOfChildFiles (File::findFiles, "*.wav") == StemSplitter::findParts (*song, kind).size(),
+                       "the parts are saved in " + folder.getFileName());
+                auto vocals = folder.getChildFile (song->name + " - Vocals.wav");
+                check (vocals.existsAsFile() && vocals.getSize() == StemSplitter::findParts (*song, kind)[0].getSize(), "under readable names");
+                s.newProject();
+                auto split = StemSplitter::findSplitSongs();
+                check (std::any_of (split.begin(), split.end(), [&] (auto& x) { return x.wav == song->wav && x.name == song->name; }), "a new project can find the split song");
+                s.addParts (*song, { StemSplitter::findParts (*song, kind)[1] }, 4.0);
+                check (s.getTracks().size() == 1 && std::abs (startOf (0) - 4.0) < 0.001 && clipOn (0)->getName() == "Drums", "one part can be added alone, at the playhead");
+                auto copied = out.getChildFile ("Same song, other name.mp3");
+                files[0].copyFileTo (copied);
+                auto again = Session::importAudio (copied, error);
+                check (again && again->wav == song->wav, "a copy of the same file is recognised, so it isn't split again");
             }
         }
     }

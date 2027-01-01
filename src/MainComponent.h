@@ -42,7 +42,8 @@ private:
     bool working = false;
     int tick = 0;
 
-    juce::TextButton rewind { "|<" }, play { "Play" }, undo { "Undo" }, redo { "Redo" }, newButton { "New" }, open { "Open" },
+    look::TransportButton rewind { look::TransportButton::Shape::toStart }, play { look::TransportButton::Shape::play };
+    juce::TextButton undo { "Undo" }, redo { "Redo" }, newButton { "New" }, open { "Open" },
                      save { "Save" }, exportButton { "Export WAV" }, audio { "Audio" }, zoomIn { "+" }, zoomOut { "-" }, zoomFit { "Fit" };
     juce::Label position, tempoLabel { {}, "Tempo" };
     juce::TextEditor tempo;
@@ -53,7 +54,7 @@ private:
     juce::TextButton importButton { "Import a song" }, folderButton { "Choose import folder" }, youtubeButton { "Search YouTube" },
                      drumsButton { "Drum pattern" }, pianoButton { "Piano part" };
 
-    juce::TextButton moveLeft { "Move left" }, moveRight { "Move right" }, cut { "Cut at playhead" }, repeat { "Repeat" }, remove { "Delete" };
+    juce::TextButton cut { "Cut at playhead" }, repeat { "Repeat" }, remove { "Delete" };
     juce::Slider gain, fadeIn, fadeOut;
     juce::Label gainLabel { {}, "Clip volume" }, fadeInLabel { {}, "Fade in" }, fadeOutLabel { {}, "Fade out" };
     juce::ProgressBar bar { progress };
@@ -69,8 +70,12 @@ private:
     void rebuildSongRows();
     void scanImportFolder();
     void split (const Song&, StemSplitter::Kind);
-    void splitEntry (size_t index, juce::Component& button);
-    void withSong (size_t index, std::function<void (const Song&)>);
+    void showSplitMenu (const Entry&, juce::Component& button);
+    void showPartsMenu (const Song&, juce::Component& button);
+    void withSong (const Entry&, std::function<void (const Song&)>);
+    void listSong (const juce::File& source, const Song&);
+    void loadSplitSongs();
+    void nudge (double beats);
     void saveProject (std::function<void()> then = {});
     void chooseFile (const juce::String& title, const juce::File& start, const juce::String& pattern, int flags, std::function<void (const juce::File&)>);
     void showAudioSettings();

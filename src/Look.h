@@ -71,6 +71,43 @@ namespace look
         juce::Font getTextButtonFont (juce::TextButton&, int height) override   { return font (height < 30 ? 12.5f : 14.5f); }
     };
 
+    /** Play, pause and back to the start, drawn rather than typed so they look the same with any font. */
+    struct TransportButton : juce::TextButton
+    {
+        enum class Shape { play, pause, toStart };
+        explicit TransportButton (Shape s) : shape (s)  { show (s); }
+
+        void show (Shape s)
+        {
+            setTitle (s == Shape::play ? "Play" : s == Shape::pause ? "Pause" : "Back to the start");
+            if (std::exchange (shape, s) != s)
+                repaint();
+        }
+
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            getLookAndFeel().drawButtonBackground (g, *this, findColour (buttonColourId), over, down);
+            auto r = getLocalBounds().toFloat().withSizeKeepingCentre (16.0f, 16.0f);
+            juce::Path p;
+            if (shape == Shape::play)
+                p.addTriangle (r.getX() + 1.5f, r.getY(), r.getX() + 1.5f, r.getBottom(), r.getRight(), r.getCentreY());
+            else if (shape == Shape::pause)
+            {
+                p.addRectangle (r.withWidth (5.0f).translated (1.5f, 0));
+                p.addRectangle (r.withWidth (5.0f).translated (9.5f, 0));
+            }
+            else
+            {
+                p.addRectangle (r.withWidth (2.5f).translated (1.0f, 0));
+                p.addTriangle (r.getRight() - 1.0f, r.getY(), r.getRight() - 1.0f, r.getBottom(), r.getX() + 4.0f, r.getCentreY());
+            }
+            g.setColour (findColour (textColourOffId));
+            g.fillPath (p);
+        }
+
+        Shape shape;
+    };
+
     inline void makePrimary (juce::TextButton& b)
     {
         b.setColour (juce::TextButton::buttonColourId, text);

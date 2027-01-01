@@ -31,6 +31,7 @@ struct Timeline::Header : Component
         volume.setTextValueSuffix (" dB");
         volume.setPopupDisplayEnabled (true, true, &owner);
         volume.setScrollWheelEnabled (false);
+        volume.setMouseClickGrabsKeyboardFocus (false);
         if (auto v = t.getVolumePlugin())
             volume.setValue (v->getVolumeDb(), dontSendNotification);
         volume.onValueChange = [this]
@@ -357,6 +358,7 @@ Timeline::Timeline (Session& s) : session (s)
     lanes->addAndMakeVisible (*playhead);
     view.setViewedComponent (lanes.get(), false);
     view.setScrollBarsShown (true, true);
+    view.setWantsKeyboardFocus (false); // or it would scroll on the arrow keys, which move clips
     view.onScroll = [this] { followScroll(); };
     view.onZoomWheel = [this] (const MouseEvent& e, const MouseWheelDetails& w) { zoomBy (std::pow (1.8, w.deltaY * 2.0), e.getEventRelativeTo (&view).x); };
     addAndMakeVisible (view);

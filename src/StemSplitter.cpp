@@ -1,4 +1,5 @@
 #include "StemSplitter.h"
+#include <filesystem>
 
 using namespace juce;
 
@@ -42,6 +43,8 @@ namespace
 
     File partsFolder (const Song& s, StemSplitter::Kind k)     { return s.wav.getSiblingFile (modelName (k)); }
 
+    File savedNote (const Song& s, StemSplitter::Kind k)       { return partsFolder (s, k).getChildFile ("saved-to.txt"); }
+
     /** uv ships beside the app on Windows. Elsewhere it has to be on the path. */
     String uvProgram()
     {
@@ -63,6 +66,86 @@ Array<File> StemSplitter::findParts (const Song& s, Kind k)
         files.add (f);
     }
     return files;
+}
+
+std::vector<Song> StemSplitter::findSplitSongs()
+{
+    std::vector<std::pair<Time, Song>> found;
+    for (auto& folder : Session::getLibraryFolder().getChildFile ("Audio").findChildFiles (File::findDirectories, false))
+    {
+        Song s { {}, folder.getChildFile ("song.wav") };
+        auto parts = findParts (s, Kind::best);
+        if (parts.isEmpty())
+            parts = findParts (s, Kind::withPianoAndGuitar);
+        if (! parts.isEmpty())
+            if (auto song = Session::loadSong (s.wav))
+                found.push_back ({ parts[0].getCreationTime(), *song });
+    }
+    std::stable_sort (found.begin(), found.end(), [] (auto& a, auto& b) { return a.first > b.first; });
+    std::vector<Song> songs;
+    for (auto& f : found)
+        songs.push_back (f.second);
+    return songs;
+}
+
+bool StemSplitter::wasSaved (const Song& s, Kind k)     { return savedNote (s, k).existsAsFile(); }
+
+File StemSplitter::getSavedFolder (const Song& s, Kind k)
+{
+    auto path = savedNote (s, k).loadFileAsString().trim();
+    File f = File::isAbsolutePath (path) ? File (path) : File();
+    return f.isDirectory() ? f : File();
+}
+
+File StemSplitter::saveReadableCopies (const Song& s, Kind k, String& error)
+{
+    static CriticalSection oneAtATime;
+    const ScopedLock sl (oneAtATime);
+    auto parts = findParts (s, k);
+    auto folder = getSavedFolder (s, k);
+    if (parts.isEmpty())
+        return {};
+
+    // Windows doesn't allow names that end in a dot or a space.
+    auto name = File::createLegalFileName (s.name).substring (0, 80).trimCharactersAtEnd (". ").trim();
+    if (name.isEmpty())
+        name = "Song";
+    if (folder == File())
+    {
+        auto all = Session::getLibraryFolder().getChildFile ("Separated songs");
+        folder = all.getNonexistentChildFile (name + (k == Kind::best ? "" : " (with piano and guitar)"), {});
+        if (folder.createDirectory().failed())
+        {
+            error = "Couldn't create " + folder.getFullPathName() + ".";
+            return {};
+        }
+    }
+
+    for (auto& part : parts)
+    {
+        auto target = folder.getChildFile (name + " - " + Session::partName (part) + ".wav");
+        if (target.existsAsFile())
+            continue;
+        // A second name for the same file, so the parts don't take up the disk space twice.
+        // Renaming or deleting it leaves projects alone. Some disks can't do this, so fall back to a copy.
+        std::error_code failed;
+       #if JUCE_WINDOWS
+        std::filesystem::create_hard_link (part.getFullPathName().toWideCharPointer(), target.getFullPathName().toWideCharPointer(), failed);
+       #else
+        std::filesystem::create_hard_link (part.getFullPathName().toStdString(), target.getFullPathName().toStdString(), failed);
+       #endif
+        if (failed)
+        {
+            TemporaryFile temp (target);
+            if (! part.copyFileTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
+            {
+                error = "Couldn't save the parts to " + folder.getFullPathName() + ". Is the disk full?";
+                return {};
+            }
+        }
+    }
+    savedNote (s, k).replaceWithText (folder.getFullPathName());
+    return folder;
 }
 
 bool StemSplitter::start (const Song& s, Kind k)
@@ -233,6 +316,10 @@ void StemSplitter::run()
         }
         work.deleteRecursively();
     }
+
+    // A failure here doesn't lose anything: the parts are still in the library and in the project.
+    if (String ignored; ! parts.isEmpty() && ! threadShouldExit())
+        saveReadableCopies (song, kind, ignored);
 
     if (threadShouldExit())
         return;

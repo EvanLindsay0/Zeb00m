@@ -38,7 +38,7 @@ struct MainComponent::SongRow : Component
 MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p)
 {
     for (auto* c : std::initializer_list<Component*> { &timeline, &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut,
-                                                       &zoomFit, &position, &tempoLabel, &tempo, &songView, &importButton, &folderButton, &moveLeft, &moveRight,
+                                                       &zoomFit, &position, &tempoLabel, &tempo, &songView, &importButton, &folderButton, 
                                                        &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel, &drumsButton, &pianoButton })
         addAndMakeVisible (c);
     addAndMakeVisible (youtubeButton);
@@ -48,10 +48,11 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     addChildComponent (cancel);
     songView.setViewedComponent (&songList, false);
     songView.setScrollBarsShown (true, false);
+    songView.setWantsKeyboardFocus (false);
 
     // Buttons must not swallow the space bar, which always plays and pauses.
-    for (auto* b : { &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut, &zoomFit,
-                     &importButton, &folderButton, &youtubeButton, &moveLeft, &moveRight, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton })
+    for (auto* b : std::initializer_list<Component*> { &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut, &zoomFit,
+                     &importButton, &folderButton, &youtubeButton, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton })
         b->setWantsKeyboardFocus (false);
     setWantsKeyboardFocus (true);
 
@@ -68,8 +69,6 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     cut.setTooltip ("Cut the selected clips at the playhead (C)");
     repeat.setTooltip ("Add a copy straight after (Ctrl+D)");
     remove.setTooltip ("Delete the selected clips (Delete)");
-    moveLeft.setTooltip ("One beat earlier");
-    moveRight.setTooltip ("One beat later");
 
     position.setFont (look::font (18.0f, true));
     position.setJustificationType (Justification::centred);
@@ -154,9 +153,6 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     pianoButton.onClick = [this] { addInstrument (Instrument::piano); };
     notes.onEdit = [this] { timeline.repaint(); };
 
-    auto beat = [this] (int n) { session.moveClips (timeline.selection, n * session.getBeatLength(), 0); };
-    moveLeft.onClick = [beat] { beat (-1); };
-    moveRight.onClick = [beat] { beat (1); };
     cut.onClick = [this]
     {
         auto t = timeline.getPlayhead();
@@ -179,6 +175,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
         s.setRange (min, max, step);
         s.setTextValueSuffix (suffix);
         s.setScrollWheelEnabled (false);
+        s.setMouseClickGrabsKeyboardFocus (false); // the arrow keys belong to the clips
         s.onDragStart = [this] { session.edit->getUndoManager().beginNewTransaction(); };
         s.onValueChange = [&s, apply, this] { apply (s.getValue()); timeline.repaint(); };
     };
@@ -200,7 +197,9 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
         else
         {
             session.replaceWithParts (s, parts);
-            say (s.name + " is now " + String (parts.size()) + " tracks.");
+            auto saved = StemSplitter::getSavedFolder (s, parts.size() > 4 ? StemSplitter::Kind::withPianoAndGuitar : StemSplitter::Kind::best);
+            say (s.name + " is now " + String (parts.size()) + " tracks."
+                 + (saved == File() ? String (" The parts couldn't be saved to your Separated songs folder.") : " Saved in " + saved.getFullPathName() + "."));
         }
         resized();
         rebuildSongRows();
@@ -213,6 +212,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
 
     say ("Import a song, then split it into parts to start a mashup.");
     timeline.rebuild();
+    loadSplitSongs();
     scanImportFolder();
     rebuildSongRows();
     startTimerHz (15);
@@ -367,9 +367,7 @@ void MainComponent::importFiles (const StringArray& files, double start, bool ad
                     return;
                 if (! song)
                     return weak->say (error);
-                auto known = std::find_if (weak->entries.begin(), weak->entries.end(), [&] (auto& e) { return e.source == File (path) || (e.song && e.song->wav == song->wav); });
-                if (known != weak->entries.end()) known->song = song;
-                else                              weak->entries.push_back ({ File (path), song, song->name });
+                weak->listSong (File (path), *song);
                 if (addToTimeline)
                 {
                     auto first = weak->session.getTracks().isEmpty();
@@ -381,6 +379,51 @@ void MainComponent::importFiles (const StringArray& files, double start, bool ad
             });
         });
     }
+}
+
+void MainComponent::listSong (const File& source, const Song& song)
+{
+    // One row for each song, however many files or projects it came from.
+    auto e = std::find_if (entries.begin(), entries.end(), [&] (auto& x) { return x.source == source || (x.song && x.song->wav == song.wav); });
+    if (e == entries.end())
+        e = entries.insert (entries.end(), { source, song, song.name });
+    e->song = song;
+    e->settled = true;
+    auto keep = (size_t) std::distance (entries.begin(), e);
+    for (size_t i = entries.size(); --i > keep;)
+        if (entries[i].source == source || (entries[i].song && entries[i].song->wav == song.wav))
+        {
+            if (entries[keep].source == File())
+                entries[keep].source = entries[i].source;
+            entries.erase (entries.begin() + (int) i);
+        }
+}
+
+void MainComponent::loadSplitSongs()
+{
+    decoder.addJob ([weak = WeakReference<MainComponent> (this)]
+    {
+        auto songs = StemSplitter::findSplitSongs();
+        // Songs split before this folder existed get their readable copies now.
+        for (auto& s : songs)
+            for (auto k : { StemSplitter::Kind::best, StemSplitter::Kind::withPianoAndGuitar })
+                if (String ignored; StemSplitter::getSavedFolder (s, k) == File() && ! StemSplitter::wasSaved (s, k))
+                    StemSplitter::saveReadableCopies (s, k, ignored);
+
+        MessageManager::callAsync ([weak, songs]
+        {
+            if (weak == nullptr)
+                return;
+            for (auto& s : songs)
+                weak->listSong (File(), s);
+            weak->rebuildSongRows();
+        });
+    });
+}
+
+void MainComponent::nudge (double beats)
+{
+    session.moveClips (timeline.selection, beats * session.getBeatLength(), 0);
 }
 
 void MainComponent::refreshSongs()
@@ -405,6 +448,7 @@ void MainComponent::scanImportFolder()
     folderButton.setTooltip (path + ". Click to change it.");
 
     bool changed = false;
+    std::vector<std::pair<File, Song>> imported;
     auto found = File (path).findChildFiles (File::findFiles, false, Session::getImportWildcard());
     for (auto& f : found)
     {
@@ -418,21 +462,24 @@ void MainComponent::scanImportFolder()
             e->settled = size == e->size && size > 0;
             e->size = size;
             changed = changed || e->settled;
+            if (e->settled)
+                if (auto song = Session::findImported (f))
+                    imported.push_back ({ f, *song });
         }
     }
+    for (auto& [file, song] : imported)
+        listSong (file, song);
     if (std::erase_if (entries, [&] (auto& e) { return ! e.song && ! found.contains (e.source); }) > 0 || changed)
         rebuildSongRows();
 }
 
-void MainComponent::withSong (size_t index, std::function<void (const Song&)> use)
+void MainComponent::withSong (const Entry& entry, std::function<void (const Song&)> use)
 {
-    if (index >= entries.size())
-        return;
-    if (entries[index].song)
-        return use (*entries[index].song);
+    if (entry.song)
+        return use (*entry.song);
 
-    auto source = entries[index].source;
-    say ("Importing " + entries[index].name + "...");
+    auto source = entry.source;
+    say ("Importing " + entry.name + "...");
     decoder.addJob ([weak = WeakReference<MainComponent> (this), source, use]
     {
         String error;
@@ -443,9 +490,7 @@ void MainComponent::withSong (size_t index, std::function<void (const Song&)> us
                 return;
             if (! song)
                 return weak->say (error);
-            for (auto& e : weak->entries)
-                if (e.source == source)
-                    e.song = song;
+            weak->listSong (source, *song);
             weak->say ("Imported " + song->name + ".");
             use (*song);
             weak->rebuildSongRows();
@@ -453,11 +498,44 @@ void MainComponent::withSong (size_t index, std::function<void (const Song&)> us
     });
 }
 
-void MainComponent::splitEntry (size_t index, Component& button)
+void MainComponent::showSplitMenu (const Entry& e, Component& button)
 {
     PopupMenu m;
-    m.addItem ("Vocals, drums, bass and other (best quality)", [this, index] { withSong (index, [this] (const Song& s) { split (s, StemSplitter::Kind::best); }); });
-    m.addItem ("Piano and guitar too (faster, less clean)", [this, index] { withSong (index, [this] (const Song& s) { split (s, StemSplitter::Kind::withPianoAndGuitar); }); });
+    m.addItem ("Vocals, drums, bass and other (best quality)", [this, e] { withSong (e, [this] (const Song& s) { split (s, StemSplitter::Kind::best); }); });
+    m.addItem ("Piano and guitar too (faster, less clean)", [this, e] { withSong (e, [this] (const Song& s) { split (s, StemSplitter::Kind::withPianoAndGuitar); }); });
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (button));
+}
+
+void MainComponent::showPartsMenu (const Song& s, Component& button)
+{
+    using Kind = StemSplitter::Kind;
+    PopupMenu m;
+    bool both = ! StemSplitter::findParts (s, Kind::best).isEmpty() && ! StemSplitter::findParts (s, Kind::withPianoAndGuitar).isEmpty();
+    for (auto k : { Kind::best, Kind::withPianoAndGuitar })
+    {
+        auto parts = StemSplitter::findParts (s, k);
+        if (parts.isEmpty())
+            continue;
+        if (both)
+            m.addSectionHeader (k == Kind::best ? "Best quality" : "With piano and guitar");
+        m.addItem ("All " + String (parts.size()) + " parts", [this, s, parts] { session.replaceWithParts (s, parts, timeline.getPlayhead()); });
+        for (auto& p : parts)
+            m.addItem ("Only " + Session::partName (p).toLowerCase(), [this, s, p] { session.addParts (s, { p }, timeline.getPlayhead()); });
+        m.addItem ("Show the files", [this, s, k]
+        {
+            String error;
+            auto folder = StemSplitter::saveReadableCopies (s, k, error);
+            if (folder == File())
+                return say (error);
+            folder.startAsProcess();
+        });
+        m.addSeparator();
+    }
+    if (! both)
+    {
+        auto other = StemSplitter::findParts (s, Kind::best).isEmpty() ? Kind::best : Kind::withPianoAndGuitar;
+        m.addItem (other == Kind::best ? "Split again in best quality" : "Split again with piano and guitar", ! working, false, [this, s, other] { split (s, other); });
+    }
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (button));
 }
 
@@ -488,10 +566,22 @@ void MainComponent::rebuildSongRows()
             if (! e.settled)
                 continue;
             auto secs = e.song ? roundToInt (e.song->length) : 0;
-            auto* row = m.rows.add (new SongRow (e.name, e.song ? String (secs / 60) + ":" + String (secs % 60).paddedLeft ('0', 2) : String ("In your import folder")));
-            row->add.onClick = [&m, i] { m.withSong (i, [&m] (const Song& s) { m.session.addSong (s, m.timeline.getPlayhead()); }); };
-            row->splitButton.onClick = [&m, i, row] { m.splitEntry (i, row->splitButton); };
-            row->splitButton.setEnabled (! m.working);
+            const bool hasParts = e.song && (! StemSplitter::findParts (*e.song, StemSplitter::Kind::best).isEmpty()
+                                             || ! StemSplitter::findParts (*e.song, StemSplitter::Kind::withPianoAndGuitar).isEmpty());
+            auto* row = m.rows.add (new SongRow (e.name, e.song ? String (secs / 60) + ":" + String (secs % 60).paddedLeft ('0', 2) + (hasParts ? ", already split" : "")
+                                                                : String ("In your import folder")));
+            row->add.onClick = [&m, e] { m.withSong (e, [&m] (const Song& s) { m.session.addSong (s, m.timeline.getPlayhead()); }); };
+            if (hasParts)
+            {
+                row->splitButton.setButtonText ("Add parts");
+                row->splitButton.setTitle ("Add parts of " + e.name);
+                row->splitButton.onClick = [&m, song = *e.song, row] { m.showPartsMenu (song, row->splitButton); };
+            }
+            else
+            {
+                row->splitButton.onClick = [&m, e, row] { m.showSplitMenu (e, row->splitButton); };
+                row->splitButton.setEnabled (! m.working);
+            }
             for (auto* b : { &row->add, &row->splitButton })
                 b->setWantsKeyboardFocus (false);
             row->setBounds (0, y, m.songView.getMaximumVisibleWidth(), 98);
@@ -513,7 +603,7 @@ bool MainComponent::isEditingNotes() const
 void MainComponent::refreshSelection()
 {
     const bool any = ! timeline.selection.empty();
-    for (auto* c : std::initializer_list<Component*> { &moveLeft, &moveRight, &cut, &repeat, &remove })
+    for (auto* c : std::initializer_list<Component*> { &cut, &repeat, &remove })
         c->setVisible (any);
 
     te::WaveAudioClip* audioClip = nullptr;
@@ -541,7 +631,7 @@ void MainComponent::refreshSelection()
 void MainComponent::timerCallback()
 {
     auto& t = session.edit->getTransport();
-    play.setButtonText (t.isPlaying() ? "Pause" : "Play");
+    play.show (t.isPlaying() ? look::TransportButton::Shape::pause : look::TransportButton::Shape::play);
     auto beats = t.getPosition().inSeconds() / session.getBeatLength() + 1e-6;
     position.setText (String ((int) (beats / 4) + 1) + "." + String ((int) std::fmod (beats, 4.0) + 1), dontSendNotification);
     undo.setEnabled (session.edit->getUndoManager().canUndo());
@@ -563,6 +653,13 @@ bool MainComponent::keyPressed (const KeyPress& k)
     if (is (KeyPress::homeKey))                                      { rewind.triggerClick(); return true; }
     if (is (KeyPress::deleteKey) || is (KeyPress::backspaceKey))     { if (! notes.deleteSelectedNotes() && ! timeline.selection.empty()) remove.triggerClick(); return true; }
     if (is (KeyPress::escapeKey))                                    { timeline.select ({}); return true; }
+    if (is (KeyPress::leftKey) || is (KeyPress::rightKey))
+    {
+        // One beat, a whole bar with Shift, or a hundredth of a beat with Alt for lining things up by ear.
+        auto step = k.getModifiers().isShiftDown() ? 4.0 : k.getModifiers().isAltDown() ? 0.01 : 1.0;
+        nudge (is (KeyPress::leftKey) ? -step : step);
+        return true;
+    }
     if (ctrl && is ('Z'))    { k.getModifiers().isShiftDown() ? session.redo() : session.undo(); return true; }
     if (ctrl && is ('Y'))    { session.redo(); return true; }
     if (ctrl && is ('S'))    { saveProject(); return true; }
@@ -600,13 +697,13 @@ void MainComponent::paint (Graphics& g)
     {
         g.setColour (look::quiet);
         g.setFont (look::font (14.5f));
-        g.drawText ("Click a clip to edit it. Shift-click to pick several, drag to move, drag an edge to trim.", panelArea.reduced (16, 0), Justification::centredLeft, true);
+        g.drawText ("Click a clip to edit it. Shift-click to pick several, drag or use the left and right arrow keys to move, drag an edge to trim.", panelArea.reduced (16, 0), Justification::centredLeft, true);
     }
     else if (auto c = session.getClip (timeline.selection.front()))
     {
         g.setFont (look::font (16.0f, true));
         g.drawText (timeline.selection.size() == 1 ? c->getName() : String ((int) timeline.selection.size()) + " clips selected",
-                    title.withWidth (jmax (0, title.getWidth() - 520)), Justification::centredLeft, true);
+                    title.withWidth (jmax (0, title.getWidth() - 310)), Justification::centredLeft, true);
     }
 
     g.setColour (look::text);
@@ -653,7 +750,7 @@ void MainComponent::resized()
 
     auto p = panelArea.reduced (16, 0);
     auto tools = p.removeFromTop (56).withSizeKeepingCentre (p.getWidth(), 36);
-    for (auto [c, w] : { std::pair<Component*, int> { &remove, 72 }, { &repeat, 76 }, { &cut, 128 }, { &moveRight, 94 }, { &moveLeft, 90 } })
+    for (auto [c, w] : { std::pair<Component*, int> { &remove, 72 }, { &repeat, 76 }, { &cut, 128 } })
     {
         c->setBounds (tools.removeFromRight (w));
         tools.removeFromRight (6);

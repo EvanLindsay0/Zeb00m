@@ -22,6 +22,16 @@ public:
     static juce::Array<juce::File> findParts (const Song&, Kind);
     static bool isInstalled();
 
+    /** Every song in the library that has been split, newest first. */
+    static std::vector<Song> findSplitSongs();
+    /** Puts the parts in Documents\Zeb00m\Separated songs, under readable names, and returns their folder.
+        Does nothing if they are already there. Safe on any thread. */
+    static juce::File saveReadableCopies (const Song&, Kind, juce::String& error);
+    /** The folder from saveReadableCopies, if it still exists. */
+    static juce::File getSavedFolder (const Song&, Kind);
+    /** True even if the person has deleted the folder since, so it isn't brought back unasked. */
+    static bool wasSaved (const Song&, Kind);
+
 private:
     void run() override;
     bool install (juce::String& error);

@@ -48,6 +48,7 @@ target_link_libraries(Zeb00m PRIVATE
     tracktion::tracktion_engine
     tracktion::tracktion_graph
     juce::juce_audio_utils
+    juce::juce_cryptography
     juce::juce_recommended_config_flags)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -41,6 +41,7 @@ NoteEditor::NoteEditor (Session& s) : session (s)
     loudness.setRange (1, 127, 1);
     loudness.setValue (newVelocity, dontSendNotification);
     loudness.setTitle ("Loudness of the selected notes");
+    loudness.setMouseClickGrabsKeyboardFocus (false);
     loudness.setTextBoxStyle (Slider::TextBoxRight, false, 44, 24);
     loudness.setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
     loudness.setScrollWheelEnabled (false);

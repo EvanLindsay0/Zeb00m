@@ -117,8 +117,45 @@ String Session::getImportWildcard()
     return m.getWildcardForAllFormats();
 }
 
+namespace
+{
+    File audioFolder()      { return Session::getLibraryFolder().getChildFile ("Audio"); }
+
+    /** Where a file was last seen: its place, size and date. */
+    String placeKey (const File& f)
+    {
+        return String::toHexString (f.getFullPathName().hashCode64() ^ f.getSize() ^ f.getLastModificationTime().toMilliseconds());
+    }
+
+    /** Remembers which song a file turned out to be. */
+    File placeNote (const File& f)  { return audioFolder().getChildFile (placeKey (f) + ".txt"); }
+}
+
+std::optional<Song> Session::loadSong (const File& wav)
+{
+    AudioFormatManager formats;
+    registerFormats (formats);
+    std::unique_ptr<AudioFormatReader> reader (wav.existsAsFile() ? formats.createReaderFor (wav) : nullptr);
+    if (reader == nullptr || reader->sampleRate <= 0)
+        return {};
+    auto name = wav.getSiblingFile ("name.txt").loadFileAsString();
+    return Song { name.isEmpty() ? String ("Song") : name, wav, (double) reader->lengthInSamples / reader->sampleRate };
+}
+
+std::optional<Song> Session::findImported (const File& source)
+{
+    for (auto key : { placeKey (source), placeNote (source).loadFileAsString().trim() })
+        if (key.isNotEmpty())
+            if (auto song = loadSong (audioFolder().getChildFile (key).getChildFile ("song.wav")))
+                return song;
+    return {};
+}
+
 std::optional<Song> Session::importAudio (const File& source, String& error)
 {
+    if (auto known = findImported (source))
+        return known;
+
     AudioFormatManager formats;
     registerFormats (formats);
     std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (source));
@@ -130,15 +167,18 @@ std::optional<Song> Session::importAudio (const File& source, String& error)
     }
 
     // Plain ASCII folder names: the separation tool is a separate program and trips over some characters.
-    auto key = String::toHexString (source.getFullPathName().hashCode64() ^ source.getSize()
-                                     ^ source.getLastModificationTime().toMilliseconds());
+    // Named after the contents, so a copy of the same file is recognised and never separated twice.
+    auto key = MD5 (source).toHexString();
     Song song;
     song.name = source.getFileNameWithoutExtension();
     song.wav = getLibraryFolder().getChildFile ("Audio").getChildFile (key).getChildFile ("song.wav");
     song.length = (double) reader->lengthInSamples / reader->sampleRate;
 
-    if (song.wav.existsAsFile())
-        return song;
+    if (auto known = loadSong (song.wav))
+    {
+        placeNote (source).replaceWithText (key);
+        return known;
+    }
 
     if (auto r = song.wav.getParentDirectory().createDirectory(); r.failed())
     {
@@ -167,7 +207,19 @@ std::optional<Song> Session::importAudio (const File& source, String& error)
         error = "Couldn't save the decoded song.";
         return {};
     }
+
+    // Version 0.1 named these folders after the file's place, so a copy of a song from back then shows up only now.
+    for (auto& folder : audioFolder().findChildFiles (File::findDirectories, false))
+        if (auto other = folder.getChildFile ("song.wav"); other != song.wav && other.getSize() == song.wav.getSize())
+            if (auto known = loadSong (other); known && other.hasIdenticalContentTo (song.wav))
+            {
+                song.wav.getParentDirectory().deleteRecursively();
+                placeNote (source).replaceWithText (folder.getFileName());
+                return known;
+            }
+
     song.wav.getSiblingFile ("name.txt").replaceWithText (song.name);
+    placeNote (source).replaceWithText (key);
     return song;
 }
 
@@ -229,7 +281,24 @@ te::AudioTrack* Session::addSong (const Song& song, double start)
     return track.get();
 }
 
-void Session::replaceWithParts (const Song& song, const Array<File>& parts)
+void Session::insertParts (const Song& song, const Array<File>& parts, double start)
+{
+    for (auto& part : parts)
+        if (auto t = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr))
+        {
+            t->setName (partName (part) + ", " + song.name);
+            insertClip (*t, partName (part), part, { { at (start), lasting (song.length) }, {} });
+        }
+}
+
+void Session::addParts (const Song& song, const Array<File>& parts, double start)
+{
+    startStep();
+    insertParts (song, parts, start);
+    changed();
+}
+
+void Session::replaceWithParts (const Song& song, const Array<File>& parts, double startIfUnused)
 {
     startStep();
     bool found = false;
@@ -268,12 +337,7 @@ void Session::replaceWithParts (const Song& song, const Array<File>& parts)
     }
 
     if (! found)
-        for (auto& part : parts)
-        {
-            auto t = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
-            t->setName (partName (part) + ", " + song.name);
-            insertClip (*t, partName (part), part, { { at (0), lasting (song.length) }, {} });
-        }
+        insertParts (song, parts, startIfUnused);
     changed();
 }
 
