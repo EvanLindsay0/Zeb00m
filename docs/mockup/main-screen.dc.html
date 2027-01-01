@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zeb00m main screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0;background:#161718}
+a{color:#f2f2ee}a:hover{color:#fff}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+aside>*{flex-shrink:0}
+input[type=range],input[type=checkbox]{accent-color:#f2f2ee}
+</style>
+</helmet>
+<div style="min-height: 100vh; height: 100vh; display: flex; flex-direction: column; background: #161718; color: #f2f2ee; font-family: Archivo, system-ui, sans-serif; font-size: 14px; font-variant-numeric: tabular-nums">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 10px 16px; background: #1f2022; border-bottom: 1px solid #34363a">
+<h1 style="margin: 0; font-size: 18px; font-weight: 700">Zeb00m</h1>
+<span style="color: #b9bab6">My first mashup</span>
+<div style="display: flex; align-items: center; gap: 8px; margin-left: auto">
+<button onClick="{{rewind}}" aria-label="Back to start" style="width: 44px; height: 44px; border-radius: 6px; border: 1px solid #45474c; background: #2a2c2f"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2h2v12H2zM14 2v12L5 8z"></path></svg></button>
+<button onClick="{{togglePlay}}" style="width: 96px; height: 44px; border-radius: 6px; border: 0; background: #f2f2ee; color: #161718; font-weight: 700">{{playLabel}}</button>
+<span style="width: 88px; text-align: center; font-size: 18px; font-weight: 600">{{posLabel}}</span>
+</div>
+<label style="display: flex; align-items: center; gap: 8px; color: #b9bab6">Tempo <input type="number" min="60" max="200" value="{{bpm}}" onChange="{{setBpm}}" style="width: 64px; height: 36px; box-sizing: border-box; padding: 0 8px; border-radius: 6px; border: 1px solid #45474c; background: #161718; color: #f2f2ee"></label>
+<span style="color: #b9bab6">Key <strong style="color: #f2f2ee">A minor</strong></span>
+<div style="display: flex; gap: 8px; margin-left: auto">
+<button onClick="{{undo}}" disabled="{{noUndo}}" style="height: 44px; padding: 0 14px; border-radius: 6px; border: 1px solid #45474c; background: #2a2c2f">Undo</button>
+<button onClick="{{save}}" style="height: 44px; padding: 0 14px; border-radius: 6px; border: 1px solid #45474c; background: #2a2c2f">Save</button>
+<button onClick="{{toggleExport}}" aria-expanded="{{exportOpen}}" style="height: 44px; padding: 0 14px; border-radius: 6px; border: 1px solid #45474c; background: #2a2c2f">Export</button>
+</div>
+</header>
+
+<sc-if value="{{exportOpen}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 8px 16px; background: #2a2c2f">
+<span>Export the full mix as</span>
+<sc-for list="{{formats}}" as="f" hint-placeholder-count="3"><button onClick="{{f.go}}" style="height: 40px; padding: 0 16px; border-radius: 6px; border: 0; background: #f2f2ee; color: #161718; font-weight: 600">{{f.name}}</button></sc-for>
+</div>
+</sc-if>
+
+<main style="flex: 1 1 0; min-height: 0; display: flex">
+<aside style="flex: 0 0 232px; box-sizing: border-box; padding: 16px; overflow-y: auto; border-right: 1px solid #34363a; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 15px">Songs</h2>
+<sc-for list="{{songs}}" as="s" hint-placeholder-count="2">
+<div style="padding: 12px; border-radius: 8px; background: #232527; display: flex; flex-direction: column; gap: 8px">
+<strong>{{s.name}}</strong>
+<span style="color: #b9bab6; font-size: 13px">{{s.info}}</span>
+<button onClick="{{s.split}}" disabled="{{s.off}}" style="height: 44px; border-radius: 6px; border: 0; background: #f2f2ee; color: #161718; font-weight: 600">{{s.label}}</button>
+</div>
+</sc-for>
+<button onClick="{{importSong}}" style="height: 44px; border-radius: 6px; border: 1px dashed #6b6e74; background: transparent">Import a song</button>
+<h2 style="margin: 12px 0 0; font-size: 15px">Add something new</h2>
+<sc-for list="{{adders}}" as="a" hint-placeholder-count="3">
+<button onClick="{{a.go}}" style="height: 44px; padding: 0 12px; text-align: left; border-radius: 6px; border: 1px solid #45474c; background: #2a2c2f">{{a.name}}</button>
+</sc-for>
+</aside>
+
+<section aria-label="Arrangement" style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column">
+<div style="flex: 1 1 0; min-height: 120px; overflow: auto">
+<div style="min-width: 960px">
+<div style="display: flex; position: sticky; top: 0; z-index: 3; background: #1b1c1e; border-bottom: 1px solid #34363a">
+<div style="flex: 0 0 216px"></div>
+<div style="flex: 1 1 0; position: relative; display: grid; grid-template-columns: repeat(16, minmax(0, 1fr))">
+<sc-for list="{{bars}}" as="b" hint-placeholder-count="16"><button onClick="{{b.go}}" aria-label="{{b.aria}}" style="height: 32px; padding: 0 0 0 6px; text-align: left; border: 0; font-size: 12px; color: #b9bab6; background: {{b.bg}}">{{b.n}}</button></sc-for>
+<div style="{{head}}"></div>
+</div>
+</div>
+<sc-for list="{{tracks}}" as="t" hint-placeholder-count="3">
+<div style="display: flex; border-bottom: 1px solid #2c2e31">
+<div style="flex: 0 0 216px; box-sizing: border-box; height: 72px; padding: 8px 12px; background: #1f2022; display: flex; flex-direction: column; justify-content: space-between">
+<div style="display: flex; align-items: center; gap: 6px">
+<strong style="flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px">{{t.name}}</strong>
+<button onClick="{{t.mute}}" aria-pressed="{{t.muted}}" style="height: 28px; padding: 0 8px; border-radius: 5px; border: 1px solid #45474c; font-size: 12px; background: {{t.muteBg}}; color: {{t.muteFg}}">Mute</button>
+<button onClick="{{t.solo}}" aria-pressed="{{t.soloed}}" style="height: 28px; padding: 0 8px; border-radius: 5px; border: 1px solid #45474c; font-size: 12px; background: {{t.soloBg}}; color: {{t.soloFg}}">Solo</button>
+</div>
+<input type="range" min="0" max="100" value="{{t.vol}}" onChange="{{t.setVol}}" aria-label="{{t.volAria}}" style="width: 100%; margin: 0">
+</div>
+<div style="flex: 1 1 0; position: relative; height: 72px; background: repeating-linear-gradient(90deg, #191a1c 0 6.25%, #1e2022 6.25% 12.5%)">
+<sc-for list="{{t.clips}}" as="c" hint-placeholder-count="1">
+<button onPointerDown="{{c.down}}" onClick="{{c.pick}}" aria-label="{{c.aria}}" aria-pressed="{{c.sel}}" style="{{c.style}}">
+<span style="display: block; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.name}}</span>
+<svg aria-hidden="true" viewBox="0 0 200 40" preserveAspectRatio="none" style="display: block; width: 100%; height: 36px"><path d="{{c.wave}}" fill="#161718" opacity="0.72"></path></svg>
+</button>
+</sc-for>
+<div style="{{head}}"></div>
+</div>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div style="flex: 0 0 auto; height: min(312px, 44vh); box-sizing: border-box; display: flex; flex-direction: column; background: #1f2022; border-top: 1px solid #45474c; overflow: auto">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; min-height: 64px; box-sizing: border-box">
+<h2 style="margin: 0 auto 0 0; font-size: 16px">{{panelTitle}}</h2>
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{tools}}" as="k" hint-placeholder-count="5"><button onClick="{{k.go}}" style="height: 40px; padding: 0 12px; border-radius: 6px; border: 1px solid #45474c; background: #2a2c2f">{{k.name}}</button></sc-for>
+</sc-if>
+</div>
+
+<sc-if value="{{isNone}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px; color: #b9bab6">Click a clip above to edit it here.</p></sc-if>
+
+<sc-if value="{{isAudio}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 16px 48px; padding: 12px 16px">
+<div style="display: flex; flex-direction: column; gap: 12px">
+<label style="display: flex; align-items: center; gap: 10px; min-height: 32px"><input type="checkbox" checked="{{selTempo}}" onChange="{{flipTempo}}" style="width: 18px; height: 18px"> Match the project's tempo</label>
+<label style="display: flex; align-items: center; gap: 10px; min-height: 32px"><input type="checkbox" checked="{{selKey}}" onChange="{{flipKey}}" style="width: 18px; height: 18px"> Match the project's key</label>
+</div>
+<label style="display: flex; flex-direction: column; gap: 10px; width: 260px"><span>Pitch: {{selPitch}} semitones</span><input type="range" min="-12" max="12" value="{{selPitch}}" onChange="{{setPitch}}"></label>
+<label style="display: flex; flex-direction: column; gap: 10px; width: 260px"><span>Fade in: {{selFade}} beats</span><input type="range" min="0" max="8" value="{{selFade}}" onChange="{{setFade}}"></label>
+</div>
+</sc-if>
+
+<sc-if value="{{isGrid}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 16px 12px; display: flex; flex-direction: column; gap: {{gridGap}}">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 8px">
+<span style="flex: 0 0 72px; font-size: 13px">{{r.name}}</span>
+<div style="flex: 1 1 0; display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 3px">
+<sc-for list="{{r.cells}}" as="x" hint-placeholder-count="16"><button onClick="{{x.go}}" aria-label="{{x.aria}}" aria-pressed="{{x.on}}" style="{{x.style}}"></button></sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</section>
+</main>
+
+<footer role="status" style="min-height: 32px; box-sizing: border-box; padding: 7px 16px; background: #2a2c2f; font-size: 13px">{{msg}}</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const COL = { Song: '#d9d9d3', Vocals: '#f3bd55', Drums: '#a9c8ff', Bass: '#6f9bf5', Other: '#b7b7b0', Piano: '#f59a78', Mic: '#f6d9a0' };
+const DR = ['Kick', 'Snare', 'Clap', 'Hi-hat'];
+const NT = ['B', 'A#', 'A', 'G#', 'G', 'F#', 'F', 'E', 'D#', 'D', 'C#', 'C'];
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    this.id = 10;
+    this.hist = [];
+    this.state = { bpm: 120, pos: 0, playing: false, exportOpen: false, sel: 1, busy: null, split: {}, extra: 0,
+      msg: 'Drag clips to move them. This mockup is silent: it shows the layout and the steps, not real audio.',
+      tracks: [
+        { id: 1, name: 'Song A', kind: 'Song', song: 'Song A', vol: 80, clips: [this.clip(1, 'Song A', 0, 8)] },
+        { id: 2, name: 'Song B', kind: 'Song', song: 'Song B', vol: 80, clips: [this.clip(2, 'Song B', 8, 8)] },
+        { id: 3, name: 'New drums', kind: 'Drums', vol: 75, grid: { '0-0': 1, '0-4': 1, '0-8': 1, '0-12': 1, '1-4': 1, '1-12': 1, '3-2': 1, '3-6': 1, '3-10': 1, '3-14': 1 }, clips: [this.clip(3, 'Drum pattern', 4, 4)] }
+      ] };
+  }
+  componentWillUnmount() { clearInterval(this.timer); clearTimeout(this.job); if (this.stopDrag) this.stopDrag(); }
+  clip(id, name, start, len) { return { id, name, start, len, tempo: true, key: true, pitch: 0, fade: 0 }; }
+  commit(tracks, more) { this.hist.push(this.state.tracks); this.setState({ tracks, ...(more || {}) }); }
+  mapClip(id, fn) { return this.state.tracks.map((t) => ({ ...t, clips: t.clips.flatMap((c) => (c.id === id ? fn(c) : [c])) })); }
+  edit(patch) { this.commit(this.mapClip(this.state.sel, (c) => [{ ...c, ...patch }])); }
+  slide(patch) { this.setState({ tracks: this.mapClip(this.state.sel, (c) => [{ ...c, ...patch }]) }); }
+  play() {
+    clearInterval(this.timer);
+    if (this.state.playing) return this.setState({ playing: false });
+    this.setState({ playing: true });
+    this.timer = setInterval(() => this.setState((s) => ({ pos: (s.pos + s.bpm / 60 / 4 * 0.05) % 16 })), 50);
+  }
+  splitSong(name) {
+    this.setState({ busy: name, msg: 'Splitting ' + name + ' into parts…' });
+    this.job = setTimeout(() => {
+      const out = this.state.tracks.flatMap((t) => t.song !== name ? [t] : ['Vocals', 'Drums', 'Bass', 'Other'].map((k) => ({
+        id: ++this.id, name: name + ' ' + k.toLowerCase(), kind: k, part: true, vol: t.vol,
+        clips: t.clips.map((c) => ({ ...c, id: ++this.id, name: k })) })));
+      this.commit(out, { busy: null, sel: null, msg: name + ' is now four tracks. Mute, move or delete any part.' });
+    }, 1200);
+  }
+  add(kind, name, label) {
+    const id = ++this.id, cid = ++this.id;
+    this.commit([...this.state.tracks, { id, name, kind, vol: 75, grid: {}, clips: [this.clip(cid, label, Math.min(12, Math.floor(this.state.pos)), 4)] }],
+      { sel: cid, msg: kind === 'Mic' ? 'Microphone track added. In the real app, recording starts at the playhead.' : name + ' added. Click squares below to place notes.' });
+  }
+  drag(e, c) {
+    if (e.button) return;
+    if (this.stopDrag) this.stopDrag();
+    const w = e.currentTarget.parentElement.getBoundingClientRect().width, x0 = e.clientX, before = this.state.tracks;
+    let moved = false;
+    const mv = (ev) => {
+      const start = Math.max(0, Math.min(16 - c.len, c.start + Math.round((ev.clientX - x0) / w * 16)));
+      if (start !== c.start || moved) { moved = true; this.setState({ tracks: this.mapClip(c.id, (k) => [{ ...k, start }]) }); }
+    };
+    const up = () => { this.stopDrag(); if (moved) this.hist.push(before); this.setState({ sel: c.id }); };
+    this.stopDrag = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); this.stopDrag = null; };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  }
+  wave(c, kind) {
+    if (kind === 'Piano' || kind === 'Mic') { let d = ''; for (let i = 0; i < 16; i++) d += 'M' + i * 12.5 + ' ' + (6 + (i * 7) % 26) + 'h10v5h-10z'; return d; }
+    let d = '', n = c.len * 8, w = 200 / n;
+    for (let i = 0; i < n; i++) {
+      const r = Math.abs(Math.sin((i + 1) * 12.9 + kind.length * 7.3) * 43758.5) % 1;
+      const h = kind === 'Drums' ? (i % 4 === 0 ? 36 : 6 + r * 10) : 8 + r * 28;
+      d += 'M' + (i * w).toFixed(2) + ' ' + (20 - h / 2).toFixed(1) + 'h' + (w * 0.7).toFixed(2) + 'v' + h.toFixed(1) + 'h-' + (w * 0.7).toFixed(2) + 'z';
+    }
+    return d;
+  }
+  renderVals() {
+    const s = this.state, say = (msg) => this.setState({ msg });
+    const anySolo = s.tracks.some((t) => t.solo);
+    const st = s.tracks.find((t) => t.clips.some((c) => c.id === s.sel));
+    const sc = st && st.clips.find((c) => c.id === s.sel);
+    const grid = !!(st && st.grid && st.kind !== 'Mic');
+    const names = st && st.kind === 'Piano' ? NT : DR;
+    const ch = st && st.kind === 'Piano' ? 15 : 40;
+    const step = Math.floor((s.pos % 1) * 16);
+    const setT = (id, p) => this.setState({ tracks: s.tracks.map((t) => (t.id === id ? { ...t, ...p } : t)) });
+    const songs = [['Song A', '3:42, 118 BPM, A minor'], ['Song B', '4:05, 124 BPM, C major']].concat(s.extra ? [['Song C', '3:10, 122 BPM, E minor']] : []);
+    const shift = (d) => () => this.edit({ start: Math.max(0, Math.min(16 - sc.len, sc.start + d)) });
+    const pad = (n) => String(n);
+    return {
+      bpm: s.bpm, setBpm: (e) => this.setState({ bpm: Math.max(1, Math.min(300, +e.target.value || 1)) }),
+      playLabel: s.playing ? 'Pause' : 'Play', togglePlay: () => this.play(), rewind: () => this.setState({ pos: 0 }),
+      posLabel: pad(Math.floor(s.pos) + 1) + '.' + (Math.floor((s.pos % 1) * 4) + 1),
+      head: { position: 'absolute', top: 0, bottom: 0, left: s.pos / 16 * 100 + '%', width: '2px', background: '#fff', pointerEvents: 'none', zIndex: 2 },
+      noUndo: !this.hist.length, undo: () => { const t = this.hist.pop(); if (t) this.setState({ tracks: t, msg: 'Last change undone.' }); },
+      save: () => say('In the real app, this saves everything to one project file you can reopen.'),
+      exportOpen: s.exportOpen, toggleExport: () => this.setState({ exportOpen: !s.exportOpen }),
+      formats: ['WAV', 'MP3', 'FLAC'].map((name) => ({ name, go: () => this.setState({ exportOpen: false, msg: 'In the real app, this exports the mix as ' + name + '.' }) })),
+      songs: songs.map(([name, info]) => { const there = s.tracks.some((t) => t.song === name); return { name, info, off: !there || !!s.busy, split: () => this.splitSong(name), label: s.busy === name ? 'Splitting…' : there ? 'Split into parts' : 'Split done' }; }),
+      importSong: () => { if (s.extra) return say('The mockup has three sample songs. The real app opens any audio file.'); const id = ++this.id, cid = ++this.id; this.commit([...s.tracks, { id, name: 'Song C', kind: 'Song', song: 'Song C', vol: 80, clips: [this.clip(cid, 'Song C', 0, 8)] }], { extra: 1, sel: cid, msg: 'Song C imported to a new track.' }); },
+      adders: [{ name: 'Drum pattern', go: () => this.add('Drums', 'New drums', 'Drum pattern') }, { name: 'Piano part', go: () => this.add('Piano', 'New piano', 'Piano part') }, { name: 'Microphone recording', go: () => this.add('Mic', 'Microphone', 'Recording') }],
+      bars: Array.from({ length: 16 }, (_, i) => ({ n: i + 1, aria: 'Go to bar ' + (i + 1), bg: i % 2 ? '#232527' : '#1b1c1e', go: () => this.setState({ pos: i }) })),
+      tracks: s.tracks.map((t) => {
+        const dim = t.muted || (anySolo && !t.solo);
+        return { name: t.name, vol: t.vol, volAria: t.name + ' volume', muted: !!t.muted, soloed: !!t.solo,
+          muteBg: t.muted ? '#f2f2ee' : '#2a2c2f', muteFg: t.muted ? '#161718' : '#f2f2ee', soloBg: t.solo ? '#f3bd55' : '#2a2c2f', soloFg: t.solo ? '#161718' : '#f2f2ee',
+          mute: () => setT(t.id, { muted: !t.muted }), solo: () => setT(t.id, { solo: !t.solo }), setVol: (e) => setT(t.id, { vol: +e.target.value }),
+          clips: t.clips.map((c) => ({ name: c.name, sel: c.id === s.sel, aria: c.name + ' on ' + t.name + ', bar ' + (c.start + 1), wave: this.wave(c, t.kind),
+            down: (e) => this.drag(e, c), pick: () => this.setState({ sel: c.id }),
+            style: { position: 'absolute', top: '5px', height: '62px', left: c.start / 16 * 100 + '%', width: c.len / 16 * 100 + '%', boxSizing: 'border-box', padding: '4px 6px', textAlign: 'left', overflow: 'hidden', touchAction: 'none', cursor: 'grab', borderRadius: '5px', border: c.id === s.sel ? '3px solid #ffffff' : '3px solid transparent', background: COL[t.kind], backgroundClip: 'padding-box', color: '#161718', opacity: dim ? 0.35 : 1 } })) };
+      }),
+      panelTitle: sc ? (sc.name === st.name ? sc.name : sc.name + ', ' + st.name) : 'Nothing selected', hasSel: !!sc, isNone: !sc, isAudio: !!sc && !grid, isGrid: !!sc && grid,
+      tools: !sc ? [] : [
+        { name: 'Move left', go: shift(-1) }, { name: 'Move right', go: shift(1) },
+        { name: 'Cut in half', go: () => { if (sc.len < 2) return say('This clip is already one bar long.'); const a = Math.floor(sc.len / 2); this.commit(this.mapClip(sc.id, (c) => [{ ...c, len: a }, { ...c, id: ++this.id, start: c.start + a, len: c.len - a }])); } },
+        { name: 'Repeat', go: () => { const at = sc.start + sc.len; if (at >= 16) return say('No room after this clip. Move it left first.'); this.commit(this.mapClip(sc.id, (c) => [c, { ...c, id: ++this.id, start: at, len: Math.min(c.len, 16 - at) }])); } },
+        { name: 'Delete', go: () => this.commit(this.mapClip(sc.id, () => []).filter((t) => t.clips.length), { sel: null, msg: 'Clip deleted. Undo brings it back.' }) }],
+      selTempo: !!sc && sc.tempo, selKey: !!sc && sc.key, selPitch: sc ? sc.pitch : 0, selFade: sc ? sc.fade : 0,
+      flipTempo: () => this.edit({ tempo: !sc.tempo }), flipKey: () => this.edit({ key: !sc.key }), setPitch: (e) => this.slide({ pitch: +e.target.value }), setFade: (e) => this.slide({ fade: +e.target.value }),
+      gridGap: ch < 20 ? '3px' : '8px',
+      rows: !grid ? [] : names.map((name, r) => ({ name, cells: Array.from({ length: 16 }, (_, i) => {
+        const k = r + '-' + i, on = !!st.grid[k];
+        return { on, aria: name + ' step ' + (i + 1), go: () => this.commit(s.tracks.map((t) => (t.id === st.id ? { ...t, grid: { ...t.grid, [k]: on ? 0 : 1 } } : t))),
+          style: { height: ch + 'px', padding: 0, borderRadius: '3px', border: s.playing && i === step ? '1px solid #fff' : '1px solid transparent', background: on ? COL[st.kind] : Math.floor(i / 4) % 2 ? '#34373b' : '#2a2c2f' } };
+      }) })),
+      msg: s.msg
+    };
+  }
+}
+</script>
+</body>
+</html>
