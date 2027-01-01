@@ -65,6 +65,184 @@ namespace
         return done && error.isEmpty() && f.existsAsFile();
     }
 
+    void click (Component& c, Point<int> from, Point<int> to, int modifiers = ModifierKeys::leftButtonModifier)
+    {
+        auto event = [&] (Point<int> at)
+        {
+            return MouseEvent (Desktop::getInstance().getMainMouseSource(), at.toFloat(), ModifierKeys (modifiers), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                               &c, &c, Time(), from.toFloat(), Time(), 1, at != from);
+        };
+        c.mouseDown (event (from));
+        if (to != from)
+            c.mouseDrag (event (to));
+        c.mouseUp (event (to));
+    }
+
+    /** The loudest level in a stretch of audio. */
+    float loudest (const AudioBuffer<float>& b, double rate, double from, double to)
+    {
+        auto a = jlimit (0, b.getNumSamples(), (int) (from * rate)), z = jlimit (a, b.getNumSamples(), (int) (to * rate));
+        return b.getMagnitude (a, z - a);
+    }
+
+    /** How strongly one frequency is present. */
+    double strength (const AudioBuffer<float>& b, double rate, double from, double hz)
+    {
+        double re = 0, im = 0;
+        const int n = (int) (rate * 0.4), start = (int) (from * rate);
+        for (int i = 0; i < n && start + i < b.getNumSamples(); ++i)
+        {
+            auto w = 0.5 - 0.5 * std::cos (MathConstants<double>::twoPi * i / n);
+            auto p = MathConstants<double>::twoPi * hz * i / rate;
+            re += w * b.getSample (0, start + i) * std::cos (p);
+            im += w * b.getSample (0, start + i) * std::sin (p);
+        }
+        return std::sqrt (re * re + im * im);
+    }
+
+    void screenshot (Component&, const File&);
+
+    void testNewParts (MainComponent& app, const File& out)
+    {
+        std::cout << "New parts" << std::endl;
+        auto& s = app.session;
+        String error;
+        double rate = 0;
+        auto pattern = [&] { return app.timeline.selection.empty() ? nullptr : s.getPattern (app.timeline.selection.front()); };
+        auto startOf = [&] { return pattern()->getPosition().getStart().inSeconds(); };
+        auto endOf = [&] { return pattern()->getPosition().getEnd().inSeconds(); };
+        auto numNotes = [&] { return pattern()->getSequence().getNumNotes(); };
+        auto at = [&] (double beat, int pitch) { return app.notes.pointFor (beat, pitch); };
+        auto tap = [&] (double beat, int pitch) { click (app.notes, at (beat, pitch), at (beat, pitch)); };
+
+        s.newProject();
+        app.addInstrument (Instrument::drums);
+        check (pattern() != nullptr && app.notes.isVisible() && std::abs (endOf() - 8.0) < 0.001, "a drum pattern is added, selected and opened in the grid");
+        if (pattern() == nullptr)
+            return;
+        for (double b : { 0.1, 2.1 })  tap (b, 36);
+        for (double b : { 1.1, 3.1 })  tap (b, 38);
+        check (numNotes() == 4, "clicking squares adds hits");
+        click (app.notes, at (0.1, 42), at (3.9, 42));
+        check (numNotes() == 20, "dragging along a row fills it");
+        s.undo();
+        check (numNotes() == 4, "one undo takes back the whole drag");
+        tap (2.1, 36);
+        check (numNotes() == 3, "clicking a hit removes it");
+        auto wav = out.getChildFile ("drums.wav");
+        check (exportTo (s, wav), "export the drums");
+        auto drums = read (wav, rate);
+        // 120 beats a minute: kick on 0 s, snares on 0.5 s and 1.5 s, all repeating every 2 s.
+        check (loudest (drums, rate, 0.0, 0.03) > 0.3f && loudest (drums, rate, 0.499, 0.53) > 0.2f && loudest (drums, rate, 6.0, 6.03) > 0.3f, "hits sound on the beat and repeat");
+        check (loudest (drums, rate, 0.9, 1.4) < 0.01f && loudest (drums, rate, 2.4, 2.498) < 0.05f, "and are silent in between");
+
+        auto id = app.timeline.selection.front();
+        s.trimClip (id, false, 16.0);
+        check (std::abs (endOf() - 16.0) < 0.001, "pulling the edge repeats the pattern for longer");
+        s.trimClip (id, true, 2.5);
+        check (std::abs (startOf() - 2.5) < 0.001 && std::abs (pattern()->getPosition().getOffset().inSeconds() - 0.5) < 0.001, "pulling the front edge keeps the beat in place");
+        s.trimClip (id, true, 1.5);
+        check (std::abs (pattern()->getPosition().getOffset().inSeconds() - 1.5) < 0.001, "and can go back out again");
+        s.trimClip (id, true, 0.0);
+        s.setBpm (100.0);
+        check (std::abs (endOf() - 19.2) < 0.001 && numNotes() == 3, "a new tempo moves the pattern with the beat");
+        s.undo();
+        check (std::abs (endOf() - 16.0) < 0.001, "undo the tempo");
+        s.cutClips ({ id }, 3.0);
+        check (s.getTracks()[0]->getClips().size() == 2, "cut a pattern");
+        check (exportTo (s, wav), "export it");
+        auto cut = read (wav, rate);
+        check (loudest (cut, rate, 3.5, 3.53) > 0.2f && loudest (cut, rate, 4.0, 4.03) > 0.3f && loudest (cut, rate, 3.0, 3.4) < 0.1f, "the beat carries on through the cut");
+        s.undo();
+
+        app.addInstrument (Instrument::piano);
+        check (s.getTracks().size() == 2 && InstrumentPlugin::on (*s.getTracks()[1]) == Instrument::piano, "a piano part gets its own track");
+        tap (0.1, 60);
+        check (numNotes() == 1 && std::abs (pattern()->getSequence().getNote (0)->getLengthBeats().inBeats() - 1.0) < 0.001, "clicking adds a one-beat note");
+        click (app.notes, at (4.05, 64), at (6.0, 64));
+        check (numNotes() == 2 && std::abs (pattern()->getSequence().getNote (1)->getLengthBeats().inBeats() - 2.0) < 0.001, "dragging sets its length");
+        click (app.notes, at (4.5, 64), at (8.5, 61));
+        auto moved = pattern()->getSequence().getNote (1);
+        check (moved->getNoteNumber() == 61 && std::abs (moved->getStartBeat().inBeats() - 8.0) < 0.001, "dragging a note moves it in time and pitch");
+        click (app.notes, at (0.5, 60), at (0.5, 60), ModifierKeys::shiftModifier | ModifierKeys::leftButtonModifier);
+        app.notes.loudness.setValue (80, sendNotificationSync);
+        check (pattern()->getSequence().getNote (0)->getVelocity() == 80 && moved->getVelocity() == 80, "loudness applies to every selected note");
+        s.undo();
+        check (pattern()->getSequence().getNote (0)->getVelocity() == 100, "undo the loudness");
+        s.getTracks()[0]->setMute (true);
+        check (exportTo (s, wav), "export the piano");
+        auto piano = read (wav, rate);
+        auto hasPitch = [&] (double time, double hz) { return strength (piano, rate, time, hz) > 4.0 * jmax (strength (piano, rate, time, hz * 1.0595), strength (piano, rate, time, hz / 1.0595)); };
+        check (hasPitch (0.05, 261.63), "the first note is a middle C");
+        check (hasPitch (4.05, 277.18), "the second is a C sharp");
+        check (loudest (piano, rate, 0.0, 0.03) > 0.02f && loudest (piano, rate, 2.5, 3.9) < 0.01f, "notes start on time and stop");
+        s.getTracks()[0]->setMute (false);
+
+        auto pianoClip = app.timeline.selection.front();
+        s.moveClips ({ pianoClip }, 0.0, -1);
+        check (s.getTracks()[1]->getClips().size() == 1, "a piano part can't land on the drum track");
+        app.timeline.zoomToFit();
+        click (app.notes, at (8.2, 61), at (8.2, 61));
+        for (auto [beat, pitch] : { std::pair<double, int> { 2.1, 67 }, { 4.1, 65 }, { 4.1, 69 }, { 6.1, 64 } })
+            tap (beat, pitch);
+        screenshot (app, out.getChildFile ("4-piano.png"));
+        auto before = numNotes();
+        app.keyPressed (KeyPress (KeyPress::deleteKey));
+        check (pattern() != nullptr && numNotes() == before - 1, "Delete removes the selected note, not the whole part");
+        s.undo();
+
+        app.timeline.select ({ id });
+        click (app.notes, at (0.1, 42), at (3.9, 42));
+        screenshot (app, out.getChildFile ("5-drums.png"));
+        tap (3.8, 49); // a crash right at the end, which rings past it
+
+        if (s.engine.getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr)
+        {
+            auto* drumPlugin = s.getTracks()[0]->pluginList.findFirstPluginOfType<InstrumentPlugin>();
+            waitFor ([&] { return drumPlugin->getNumPlaying() == 0; }, 5);
+            s.preview (id, 49, 100);
+            check (waitFor ([&] { return drumPlugin->getNumPlaying() > 0; }, 5), "a hit can be heard as soon as it is placed");
+            s.stopPreview (id);
+            waitFor ([&] { return drumPlugin->getNumPlaying() == 0; }, 5);
+            app.keyPressed (KeyPress (KeyPress::homeKey));
+            app.keyPressed (KeyPress (KeyPress::spaceKey));
+            check (waitFor ([&] { return drumPlugin->getNumPlaying() > 0; }, 10), "playing the song plays the drums");
+            tap (2.1, 39);
+            check (s.edit->getTransport().isPlaying() || drumPlugin->getNumPlaying() > 0, "editing doesn't stop the music");
+            s.undo();
+            if (s.edit->getTransport().isPlaying())
+                app.keyPressed (KeyPress (KeyPress::spaceKey));
+        }
+
+        auto project = out.getChildFile ("parts.zeb");
+        check (exportTo (s, wav), "export both");
+        auto first = read (wav, rate);
+        check (first.getNumSamples() / rate > 17.0 && first.getNumSamples() / rate < 20.1, "the last notes ring out, " + String (first.getNumSamples() / rate, 2) + " s");
+        check (s.saveProject (project), "save");
+        s.newProject();
+        check (! app.notes.isVisible(), "a new project closes the editor");
+        const bool reopened = s.openProject (project, error) && error.isEmpty();
+        check (reopened, "reopen " + error);
+        check (exportTo (s, wav), "export again");
+        auto d = difference (first, read (wav, rate), 0, (int) (rate * 15.0));
+        check (d < -80.0, "it sounds the same after reopening (" + String (d, 1) + " dB)");
+
+        // Every drum on its own beat, as something to listen to.
+        s.newProject();
+        app.addInstrument (Instrument::drums);
+        app.notes.length.setSelectedId (2, sendNotificationSync);
+        for (int i = 0; i < numDrums; ++i)
+            tap (numDrums - 1 - i + 0.1, drumKit[i].pitch);
+        s.trimClip (app.timeline.selection.front(), false, 4.0);
+        check (exportTo (s, out.getChildFile ("drum-kit.wav")), "export the whole kit");
+        auto kit = read (out.getChildFile ("drum-kit.wav"), rate);
+        bool all = true;
+        for (int i = 0; i < numDrums; ++i)
+            all = all && loudest (kit, rate, i * 0.5, i * 0.5 + 0.05) > 0.15f;
+        check (all, "all eight drums sound");
+        s.newProject();
+    }
+
     void screenshot (Component& c, const File& f)
     {
         waitFor ([] { return false; }, 2.5);
@@ -191,6 +369,9 @@ int runSelfTest (const StringArray& args)
         s.undo();
         s.undo();
         check (s.getTracks().size() == 1, "undo takes the copies away");
+
+        testNewParts (app, out);
+        s.addSong (*song, 0.0);
 
         if (args.contains ("--separate"))
         {

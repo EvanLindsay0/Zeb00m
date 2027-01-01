@@ -114,7 +114,7 @@ struct Timeline::Lanes : Component
     explicit Lanes (Timeline& o) : owner (o) {}
 
     enum class Mode { none, move, trimLeft, trimRight };
-    struct Hit { te::WaveAudioClip* clip = nullptr; Rectangle<int> area; };
+    struct Hit { te::Clip* clip = nullptr; Rectangle<int> area; };
 
     Rectangle<int> areaOf (te::Clip& c, int trackIndex) const
     {
@@ -128,9 +128,11 @@ struct Timeline::Lanes : Component
         auto tracks = owner.session.getTracks();
         if (auto t = tracks[pos.y / trackHeight])
             for (int i = t->getClips().size(); --i >= 0;)
-                if (auto c = dynamic_cast<te::WaveAudioClip*> (t->getClips()[i]))
-                    if (auto a = areaOf (*c, pos.y / trackHeight); a.contains (pos))
-                        return { c, a };
+            {
+                auto c = t->getClips()[i];
+                if (auto a = areaOf (*c, pos.y / trackHeight); a.contains (pos))
+                    return { c, a };
+            }
         return {};
     }
 
@@ -159,8 +161,7 @@ struct Timeline::Lanes : Component
             g.fillRect (seen.getX(), (i + 1) * trackHeight - 1, seen.getWidth(), 1);
             const bool quiet = t->isMuted (false) || (anySolo && ! t->isSolo (false));
             for (auto c : t->getClips())
-                if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
-                    drawClip (g, *w, previewed (*w, areaOf (*w, i)), seen, quiet);
+                drawClip (g, *c, previewed (*c, areaOf (*c, i)), seen, quiet);
         }
     }
 
@@ -175,7 +176,53 @@ struct Timeline::Lanes : Component
         return a;
     }
 
-    void drawClip (Graphics& g, te::WaveAudioClip& c, Rectangle<int> a, Rectangle<int> seen, bool quiet)
+    void drawNotes (Graphics& g, te::MidiClip& c, Rectangle<int> a, Rectangle<int> shown, bool quiet)
+    {
+        const auto pixelsPerBeat = owner.session.getBeatLength() * owner.pixelsPerSecond;
+        const auto repeat = c.getLoopLengthBeats().inBeats();
+        if (repeat <= 0)
+            return;
+        const bool drums = c.getAudioTrack() != nullptr && InstrumentPlugin::on (*c.getAudioTrack()) == Instrument::drums;
+        const auto moved = mode == Mode::trimLeft && c.itemID == active ? delta / owner.session.getBeatLength() : 0.0;
+        const auto origin = a.getX() - (c.getPosition().getOffset().inSeconds() / owner.session.getBeatLength() + moved) * pixelsPerBeat;
+        const auto& notes = c.getSequence().getNotes();
+
+        int lowest = 127, highest = 0;
+        for (auto n : notes)
+        {
+            lowest = jmin (lowest, n->getNoteNumber());
+            highest = jmax (highest, n->getNoteNumber());
+        }
+        const auto rows = drums ? numDrums : jmax (12, highest - lowest + 1);
+        const auto rowHeight = shown.getHeight() / (float) rows;
+
+        Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (shown);
+        for (auto i = (int) std::floor ((shown.getX() - origin) / (repeat * pixelsPerBeat)); origin + i * repeat * pixelsPerBeat < shown.getRight(); ++i)
+        {
+            const auto left = origin + i * repeat * pixelsPerBeat;
+            g.setColour (look::ground.withAlpha (0.35f));
+            if (left > a.getX() + 1)
+                g.fillRect ((float) left, (float) shown.getY(), 1.0f, (float) shown.getHeight());
+            g.setColour (look::ground.withAlpha (quiet ? 0.5f : 0.78f));
+            for (auto n : notes)
+            {
+                const auto start = n->getStartBeat().inBeats();
+                if (start >= repeat - 1e-6)
+                    continue;
+                int row = highest - n->getNoteNumber() + (rows - (highest - lowest + 1)) / 2;
+                if (drums)
+                    for (int d = 0; d < numDrums; ++d)
+                        if (drumKit[d].pitch == n->getNoteNumber())
+                            row = d;
+                const auto length = jmin (repeat - start, n->getLengthBeats().inBeats());
+                g.fillRect (Rectangle<float> ((float) (left + start * pixelsPerBeat), shown.getY() + row * rowHeight,
+                                              (float) jmax (2.0, length * pixelsPerBeat - 1.0), jmax (2.0f, rowHeight - 1.0f)));
+            }
+        }
+    }
+
+    void drawClip (Graphics& g, te::Clip& c, Rectangle<int> a, Rectangle<int> seen, bool quiet)
     {
         if (! a.intersects (seen))
             return;
@@ -186,14 +233,19 @@ struct Timeline::Lanes : Component
         // Only ask for the part of the waveform that is on screen.
         auto body = a.withTrimmedTop (18).reduced (1, 2);
         auto shown = body.getIntersection (seen.withY (body.getY()).withHeight (body.getHeight()));
-        if (! shown.isEmpty())
+        if (auto pattern = dynamic_cast<te::MidiClip*> (&c))
+        {
+            if (! shown.isEmpty())
+                drawNotes (g, *pattern, a, shown, quiet);
+        }
+        else if (auto wave = dynamic_cast<te::WaveAudioClip*> (&c); wave != nullptr && ! shown.isEmpty())
         {
             auto offset = c.getPosition().getOffset().inSeconds() + (mode == Mode::trimLeft && c.itemID == active ? delta : 0.0);
             auto from = offset + (shown.getX() - a.getX()) / owner.pixelsPerSecond;
             g.setColour (look::ground.withAlpha (quiet ? 0.5f : 0.78f));
             owner.waveFor (c.getSourceFileReference().getFile())
                 .drawChannel (g, shown, { te::TimePosition::fromSeconds (from), te::TimePosition::fromSeconds (from + shown.getWidth() / owner.pixelsPerSecond) },
-                              0, 1.5f * Decibels::decibelsToGain (c.getGainDB())); // a little taller, so quiet parts can be read
+                              0, 1.5f * Decibels::decibelsToGain (wave->getGainDB())); // a little taller, so quiet parts can be read
         }
 
         // The name stays visible while any of the clip is.
@@ -250,6 +302,15 @@ struct Timeline::Lanes : Component
         }
         else if (! owner.isSelected (active))
             owner.select ({ active });
+    }
+
+    void mouseDoubleClick (const MouseEvent& e) override
+    {
+        if (find (e.getPosition()).clip != nullptr)
+            return;
+        if (auto t = owner.session.getTracks()[e.y / trackHeight])
+            if (auto id = owner.session.addPattern (*t, owner.barBefore (e.x / owner.pixelsPerSecond)); id.isValid())
+                owner.select ({ id });
     }
 
     void mouseDrag (const MouseEvent& e) override
@@ -397,7 +458,7 @@ void Timeline::paintOverChildren (Graphics& g)
         g.drawText ("Drop a song here to start", r.withTrimmedBottom (34), Justification::centred);
         g.setColour (look::quiet);
         g.setFont (look::font (14.5f));
-        g.drawText ("or click Import a song on the left", r.withTrimmedTop (34), Justification::centred);
+        g.drawText ("or click Import a song, Drum pattern or Piano part on the left", r.withTrimmedTop (34), Justification::centred);
     }
     if (dropping)
     {
@@ -427,6 +488,12 @@ double Timeline::snap (double s, bool enabled) const
 {
     auto beat = session.getBeatLength();
     return enabled ? std::round (s / beat) * beat : s;
+}
+
+double Timeline::barBefore (double s) const
+{
+    auto bar = session.getBeatLength() * 4.0;
+    return std::floor (jmax (0.0, s) / bar + 1e-6) * bar;
 }
 
 void Timeline::timerCallback()
