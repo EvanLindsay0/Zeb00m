@@ -250,6 +250,128 @@ namespace
         FileOutputStream out (f);
         PNGImageFormat().writeImageToStream (c.createComponentSnapshot (c.getLocalBounds()), out);
     }
+
+    /** Stands in for YouTube's search, so the tests need no key. */
+    struct PretendYouTube : Thread
+    {
+        PretendYouTube() : Thread ("Pretend YouTube")     { listener.createListener (0, "127.0.0.1"); startThread(); }
+        ~PretendYouTube() override                        { signalThreadShouldExit(); listener.close(); stopThread (5000); }
+        String address() const                            { return "http://127.0.0.1:" + String (listener.getBoundPort()); }
+
+        void run() override
+        {
+            while (! threadShouldExit())
+            {
+                std::unique_ptr<StreamingSocket> s (listener.waitForNextConnection());
+                if (s == nullptr)
+                    continue;
+                String request;
+                char c[1024];
+                while (! request.contains ("\r\n\r\n") && s->waitUntilReady (true, 3000) == 1)
+                {
+                    auto n = s->read (c, sizeof (c), false);
+                    if (n <= 0) break;
+                    request += String::fromUTF8 (c, n);
+                }
+                const bool rightKey = request.containsIgnoreCase ("X-Goog-Api-Key: good-key\r\n");
+                keyInAddress = keyInAddress || request.upToFirstOccurrenceOf ("\r\n", false, false).contains ("-key");
+                String status = "200 OK", body;
+                if (! rightKey)
+                {
+                    const bool used = request.containsIgnoreCase ("used-up-key");
+                    status = used ? "403 Forbidden" : "400 Bad Request";
+                    body = used ? R"({"error":{"code":403,"errors":[{"reason":"quotaExceeded"}]}})"
+                                : R"({"error":{"code":400,"message":"API key not valid.","errors":[{"reason":"badRequest"}],"details":[{"reason":"API_KEY_INVALID"}]}})";
+                }
+                else if (request.contains ("/youtube/v3/videos?"))
+                    body = R"({"items":[{"id":"M7lc1UVf-VE","contentDetails":{"duration":"PT3M5S"}}]})";
+                else
+                    body = R"({"items":[{"id":{"videoId":"M7lc1UVf-VE"},"snippet":{"title":"Drums &amp; Bass &#39;live&#39;","channelTitle":"Test channel","thumbnails":{"medium":{"url":""}}}},
+                                        {"id":{"videoId":"bad/../id"},"snippet":{"title":"Broken"}},
+                                        {"id":{"videoId":"aaaaaaaaaaa"},"snippet":{"title":"A second song with a much longer title that has to wrap onto another line and then stop","channelTitle":"Another channel"}}]})";
+                auto reply = "HTTP/1.1 " + status + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + String (body.getNumBytesAsUTF8()) + "\r\n\r\n" + body;
+                s->write (reply.toRawUTF8(), (int) reply.getNumBytesAsUTF8());
+            }
+        }
+        StreamingSocket listener;
+        std::atomic<bool> keyInAddress { false };
+    };
+
+    void testYouTube (MainComponent& app, PropertiesFile& settings, const File& out)
+    {
+        std::cout << "YouTube" << std::endl;
+        auto& p = app.youtubePanel;
+        PretendYouTube server;
+        p.server = server.address();
+        auto search = [&] (const String& key)
+        {
+            settings.setValue ("youtubeKey", key);
+            p.search ("drums & bass");
+            return waitFor ([&] { return ! p.isSearching(); }, 30);
+        };
+
+        app.showYouTube (true);
+        screenshot (app, out.getChildFile ("4-youtube-key.png"));
+        app.youtubePanel.search ("anything");
+        check (! p.isSearching(), "no search without a key");
+        check (search ("used-up-key") && p.getMessage().contains ("used up"), "says when the day's searches are used up");
+        check (search ("wrong-key") && p.getMessage().contains ("didn't accept this key"), "says when the key is wrong");
+        // The panel has to share even the smallest window with the note editor.
+        auto size = app.getBounds();
+        auto tracks = app.session.getTracks().size();
+        app.addInstrument (Instrument::drums);
+        app.setSize (1120, 620);
+        screenshot (app, out.getChildFile ("6-youtube-and-drums.png"));
+        app.setBounds (size);
+        app.session.undo();
+        check (app.session.getTracks().size() == tracks, "a drum pattern can be added and undone beside the panel");
+        app.showYouTube (false);
+        check (youtube::readLength ("PT1H2M3S") == "1:02:03" && youtube::readLength ("PT45S") == "0:45" && youtube::readLength ("P0D").isEmpty(), "reads song lengths");
+
+        // A fresh panel picks up the saved key, like restarting the app.
+        settings.setValue ("youtubeKey", "good-key");
+        MainComponent again (settings);
+        auto& q = again.youtubePanel;
+        q.server = server.address();
+        again.addToDesktop (0);
+        again.setVisible (true);
+        again.showYouTube (true);
+        q.search ("drums & bass");
+        check (waitFor ([&] { return ! q.isSearching(); }, 30) && q.getResults().size() == 2, "search lists the songs and skips a broken one");
+        if (! q.getResults().empty())
+            check (q.getResults()[0].title == "Drums & Bass 'live'" && q.getResults()[0].length == "3:05", "titles and lengths are readable");
+        check (! server.keyInAddress, "the key stays out of web addresses");
+        screenshot (again, out.getChildFile ("5-youtube-results.png"));
+
+       #if JUCE_WEB_BROWSER
+        q.server = "https://www.googleapis.com";
+        auto real = youtube::search ("drums", "not-a-real-key");
+        check (real.badKey, "YouTube itself turns down a made-up key. " + real.error);
+
+        q.preview (q.getResults()[0]);
+        check (q.isPreviewing(), "preview opens");
+        // Ask YouTube's player what it loaded, the way its own IFrame API does.
+        const String listen = R"((() => {
+            if (! window.seen) { window.seen = {}; addEventListener('message', e => { try { const d = JSON.parse(e.data); const v = d.info?.videoData; if (v) seen = { title: v.title, error: v.errorCode ?? '', state: d.info.playerState }; } catch {} }); }
+            document.querySelector('iframe')?.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+            return JSON.stringify(seen); })())";
+        String seen;
+        check (waitFor ([&]
+        {
+            q.askPlayer (listen, [&] (String v) { seen = v; });
+            waitFor ([] { return false; }, 1);
+            return JSON::parse (seen)["title"].toString().isNotEmpty();
+        }, 30), "YouTube's player loads the video");
+        waitFor ([] { return false; }, 5);
+        q.askPlayer (listen, [&] (String v) { seen = v; });
+        waitFor ([] { return false; }, 1);
+        std::cout << "  player says: " << seen << std::endl;
+        check (! JSON::parse (seen)["error"].toString().contains ("embedder"), "YouTube accepts the app's identity");
+        q.stopPreview();
+        check (! q.isPreviewing(), "stop closes the player");
+       #endif
+        settings.removeValue ("youtubeKey");
+    }
 }
 
 int runSelfTest (const StringArray& args)
@@ -372,6 +494,7 @@ int runSelfTest (const StringArray& args)
 
         testNewParts (app, out);
         s.addSong (*song, 0.0);
+        testYouTube (app, settings, out);
 
         if (args.contains ("--separate"))
         {

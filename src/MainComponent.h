@@ -2,6 +2,7 @@
 #include "NoteEditor.h"
 #include "StemSplitter.h"
 #include "Timeline.h"
+#include "YouTube.h"
 
 class MainComponent : public juce::Component, private juce::Timer
 {
@@ -23,6 +24,8 @@ public:
     Session session;
     Timeline timeline { session };
     StemSplitter splitter;
+    YouTubePanel youtubePanel;
+    void showYouTube (bool);
     NoteEditor notes { session };
     void addInstrument (Instrument);
 
@@ -47,7 +50,7 @@ private:
     juce::Viewport songView;
     juce::Component songList;
     juce::OwnedArray<SongRow> rows;
-    juce::TextButton importButton { "Import a song" }, folderButton { "Choose import folder" },
+    juce::TextButton importButton { "Import a song" }, folderButton { "Choose import folder" }, youtubeButton { "Search YouTube" },
                      drumsButton { "Drum pattern" }, pianoButton { "Piano part" };
 
     juce::TextButton moveLeft { "Move left" }, moveRight { "Move right" }, cut { "Cut at playhead" }, repeat { "Repeat" }, remove { "Delete" };

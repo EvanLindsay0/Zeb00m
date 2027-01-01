@@ -27,7 +27,8 @@ jobs:
       - name: Compile
         shell: bash
         run: |
-          cmake -S . -B build -DTRACKTION_DIR="$(cygpath -m "$GITHUB_WORKSPACE/../tracktion_engine")"
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory ../webview2
+          cmake -S . -B build -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -m "$GITHUB_WORKSPACE/../webview2")" -DTRACKTION_DIR="$(cygpath -m "$GITHUB_WORKSPACE/../tracktion_engine")"
           cmake --build build --config Release --parallel
       - name: Put the app folder together
         shell: bash

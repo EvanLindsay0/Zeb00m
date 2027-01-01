@@ -15,7 +15,8 @@ endif()
 add_subdirectory("${TRACKTION_DIR}/modules/juce" juce EXCLUDE_FROM_ALL)
 add_subdirectory("${TRACKTION_DIR}/modules" tracktion EXCLUDE_FROM_ALL)
 
-juce_add_gui_app(Zeb00m PRODUCT_NAME "Zeb00m" COMPANY_NAME "Zeb00m" BUNDLE_ID "app.zeb00m")
+juce_add_gui_app(Zeb00m PRODUCT_NAME "Zeb00m" COMPANY_NAME "Zeb00m" BUNDLE_ID "app.zeb00m"
+    NEEDS_WEBVIEW2 ${WIN32})
 juce_generate_juce_header(Zeb00m)
 
 file(GLOB PIANO_NOTES CONFIGURE_DEPENDS assets/piano/*.ogg)
@@ -29,11 +30,13 @@ target_sources(Zeb00m PRIVATE
     src/SelfTest.cpp
     src/Session.cpp
     src/StemSplitter.cpp
-    src/Timeline.cpp)
+    src/Timeline.cpp
+    src/YouTube.cpp)
 
 target_compile_definitions(Zeb00m PRIVATE
     JUCE_USE_CURL=0
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=$<BOOL:${WIN32}> # only for YouTube's player
+    $<$<BOOL:${WIN32}>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_MODAL_LOOPS_PERMITTED=1
