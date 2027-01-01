@@ -36,7 +36,7 @@ public:
     void itemDragExit (const SourceDetails&) override                   { dropping = false; repaint(); }
     void itemDropped (const SourceDetails&) override;
 
-    static constexpr int headerWidth = 216, rulerHeight = 30, trackHeight = 72;
+    static constexpr int headerWidth = 248, rulerHeight = 30, trackHeight = 84;
 
 private:
     double dropTime (int x) const;

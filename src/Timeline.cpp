@@ -3,7 +3,7 @@
 using namespace juce;
 
 //==============================================================================
-struct Timeline::Header : Component
+struct Timeline::Header : Component, SettableTooltipClient
 {
     Header (Timeline& o, te::AudioTrack& t) : owner (o), track (&t)
     {
@@ -11,9 +11,27 @@ struct Timeline::Header : Component
             addAndMakeVisible (b);
         mute.setToggleState (t.isMuted (false), dontSendNotification);
         solo.setToggleState (t.isSolo (false), dontSendNotification);
-        solo.setColour (TextButton::buttonOnColourId, look::forPart ("Vocals"));
         mute.onClick = [this] { track->setMute (! track->isMuted (false)); mute.setToggleState (track->isMuted (false), dontSendNotification); owner.repaint(); };
         solo.onClick = [this] { track->setSolo (! track->isSolo (false)); solo.setToggleState (track->isSolo (false), dontSendNotification); owner.repaint(); };
+        // Separated parts are called "Vocals, Song name".
+        part = t.getName().upToFirstOccurrenceOf (", ", false, false);
+        if (look::findPartColour (part) && part != t.getName())
+            song = t.getName().fromFirstOccurrenceOf (", ", false, false);
+        else
+            part = t.getName();
+        // The engine cuts track names at 64 letters. The clip and the song's own folder have the whole name.
+        auto complete = [] (String& s, const String& whole) { if (whole.startsWith (s)) s = whole; };
+        if (auto* clip = t.getClips().isEmpty() ? nullptr : t.getClips()[0])
+        {
+            if (song.isEmpty())                                      complete (part, clip->getName());
+            else if (dynamic_cast<te::WaveAudioClip*> (clip))        complete (song, Session::songOf (Session::getOriginal (*clip)).getSiblingFile ("name.txt").loadFileAsString());
+        }
+        const auto instrument = InstrumentPlugin::on (t);
+        colour = instrument == Instrument::drums ? look::forPart ("Drums")
+               : instrument == Instrument::piano ? look::forPart ("Piano")
+               : look::forPart (song.isNotEmpty() || t.getClips().isEmpty() ? part : t.getClips()[0]->getName());
+        setTooltip (song.isEmpty() ? part : part + ", " + song);
+
         remove.setTooltip ("Delete this track");
         remove.setTitle ("Delete track " + t.getName());
         remove.onClick = [this]
@@ -44,24 +62,45 @@ struct Timeline::Header : Component
 
     void paint (Graphics& g) override
     {
-        g.fillAll (look::panel);
+        g.fillAll (look::panel.interpolatedWith (colour, 0.1f));
         g.setColour (look::line);
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
+        g.setColour (colour);
+        g.fillRect (0, 0, 5, getHeight() - 1);
+
+        int y = 5;
+        auto write = [&] (const String& s, const Font& f, int width, int maxLines, int lineHeight)
+        {
+            g.setFont (f);
+            for (auto& line : look::wrap (s, f, width, maxLines))
+            {
+                g.drawText (line, 14, y, width, lineHeight, Justification::centredLeft, true);
+                y += lineHeight;
+            }
+        };
         g.setColour (look::text);
-        g.setFont (look::font (13.5f, true));
-        g.drawText (track->getName(), 12, 6, getWidth() - 46, 24, Justification::centredLeft, true);
+        const auto big = look::font (14.5f, true);
+        const int width = getWidth() - 48;
+        if (auto lines = look::wrap (part, big, width, 2); GlyphArrangement::getStringWidth (big, lines[lines.size() - 1]) <= (float) width)
+            write (part, big, width, 2, 20);
+        else
+            write (part, look::font (13.0f, true), width, 3, 16);
+        g.setColour (look::quiet);
+        write (song, look::font (12.5f), getWidth() - 20, 2, 14);
     }
 
     void resized() override
     {
-        remove.setBounds (getWidth() - 32, 7, 22, 22);
-        mute.setBounds (10, 36, 44, 26);
-        solo.setBounds (58, 36, 44, 26);
-        volume.setBounds (106, 36, getWidth() - 112, 26);
+        remove.setBounds (getWidth() - 28, 4, 20, 20);
+        mute.setBounds (14, 55, 44, 23);
+        solo.setBounds (62, 55, 44, 23);
+        volume.setBounds (110, 55, getWidth() - 116, 23);
     }
 
     Timeline& owner;
     te::AudioTrack::Ptr track;
+    String part, song; // what it holds, and the song it came from if it is a separated part
+    Colour colour;
     TextButton mute { "Mute" }, solo { "Solo" }, remove { "x" };
     Slider volume { Slider::LinearHorizontal, Slider::NoTextBox };
 };

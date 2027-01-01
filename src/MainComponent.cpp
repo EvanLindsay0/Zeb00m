@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "TitleBar.h"
 
 using namespace juce;
 
@@ -141,6 +142,8 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), library (p)
 
     drumsButton.setTooltip ("Add a drum track at the playhead");
     pianoButton.setTooltip ("Add a piano track at the playhead");
+    drumsButton.getProperties().set ("part", "Drums");
+    pianoButton.getProperties().set ("part", "Piano");
     drumsButton.onClick = [this] { addInstrument (Instrument::drums); };
     pianoButton.onClick = [this] { addInstrument (Instrument::piano); };
     notes.onEdit = [this] { timeline.repaint(); };
@@ -394,7 +397,8 @@ void MainComponent::showAudioSettings()
     auto* c = new AudioDeviceSelectorComponent (session.engine.getDeviceManager().deviceManager, 0, 0, 1, 2, false, false, true, false);
     c->setSize (480, 320);
     o.content.setOwned (c);
-    o.launchAsync();
+    if (auto* window = o.launchAsync())
+        matchTitleBar (*window);
 }
 
 //==============================================================================

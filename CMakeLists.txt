@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Zeb00m VERSION 0.3.0 LANGUAGES C CXX)
+project(Zeb00m VERSION 0.3.1 LANGUAGES C CXX)
 
 # The audio engine (which brings JUCE with it). Point TRACKTION_DIR at a checkout
 # of the commit in engine-version.txt, with submodules.
@@ -46,6 +46,7 @@ target_sources(Zeb00m PRIVATE
     src/Session.cpp
     src/StemSplitter.cpp
     src/Timeline.cpp
+    src/TitleBar.cpp
     src/YouTube.cpp)
 
 target_compile_definitions(Zeb00m PRIVATE
@@ -68,6 +69,9 @@ target_link_libraries(Zeb00m PRIVATE
     juce::juce_dsp
     juce::juce_recommended_config_flags)
 
+if(WIN32)
+    target_link_libraries(Zeb00m PRIVATE dwmapi) # the title bar's colours
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(Zeb00m PRIVATE atomic)
 endif()

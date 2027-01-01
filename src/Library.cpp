@@ -3,6 +3,18 @@
 
 using namespace juce;
 
+namespace
+{
+    /** The folders the app keeps decoded songs in. They are named after the song's contents, such as
+        5a040b3bb2b6aef7f1550b0178f9da14, or a shorter code in version 0.1. */
+    bool isAppData (const File& folder)
+    {
+        const auto name = folder.getFileName();
+        return name.containsOnly ("0123456789abcdef")
+            && (name.length() == 32 || (name.length() >= 12 && folder.getChildFile ("song.wav").existsAsFile()));
+    }
+}
+
 FolderContents FolderContents::read (const File& root, const std::set<String>& skipLookup, const std::atomic<bool>& stop)
 {
     FolderContents c;
@@ -23,7 +35,7 @@ FolderContents FolderContents::read (const File& root, const std::set<String>& s
             if (entry.isDirectory())
             {
                 const bool loops = f.isSymbolicLink() && (f.isAChildOf (f.getLinkedTarget()) || depth > 20);
-                if (f == decoded || loops)
+                if (f == decoded || loops || isAppData (f))
                     continue;
                 c.folders.push_back (f);
                 waiting.push_back ({ f, depth + 1 });
@@ -50,10 +62,17 @@ struct LibraryView::Item : TreeViewItem
     bool isSong() const                     { return type == Type::song; }
     bool mightContainSubItems() override    { return ! isSong(); }
     String getUniqueName() const override   { return key; }
-    int getItemHeight() const override      { return isSong() ? 42 : 30; }
+    int getItemHeight() const override      { return isSong() ? 24 + 18 * jmax (1, getNameLines().size()) : 30; }
     String getTooltip() override            { return type == Type::elsewhere ? String ("Songs you imported from other places, or split earlier") : isSong() ? name : key; }
     String getAccessibilityName() override  { return name + (isSong() ? ", " + info : type == Type::elsewhere ? String() : String (", folder")); }
     var getDragSourceDescription() override { return isSong() || type == Type::folder ? var (dragName) : var(); }
+
+    /** Long names take up to three lines. Leaves room for the scroll bar whether or not it is there. */
+    StringArray getNameLines() const
+    {
+        const auto width = view.getWidth() - view.getLookAndFeel().getDefaultScrollbarWidth() - getItemPosition (false).getX() - 20;
+        return look::wrap (name, look::font (14.0f), jmax (60, width), 3);
+    }
 
     void paintItem (Graphics& g, int w, int h) override
     {
@@ -69,12 +88,20 @@ struct LibraryView::Item : TreeViewItem
         }
         if (isSong())
         {
+            // Separated parts are saved as "Song name - Vocals".
+            g.setColour (look::forPart (name.fromLastOccurrenceOf (" - ", false, false)));
+            g.fillRoundedRectangle (4.0f, 6.0f, 4.0f, (float) h - 12.0f, 2.0f);
             g.setColour (look::text);
             g.setFont (look::font (14.0f));
-            g.drawText (name, 4, 3, w - 8, 20, Justification::centredLeft, true);
+            int y = 3;
+            for (auto& line : getNameLines())
+            {
+                g.drawText (line, 14, y, w - 18, 18, Justification::centredLeft, true);
+                y += 18;
+            }
             g.setColour (look::quiet);
             g.setFont (look::font (12.0f));
-            g.drawText (info, 4, 21, w - 8, 16, Justification::centredLeft, true);
+            g.drawText (info, 14, y, w - 18, 16, Justification::centredLeft, true);
             return;
         }
         int x = 4;
@@ -379,7 +406,12 @@ std::optional<Point<int>> LibraryView::findRow (const String& key) const
     return tree->getPosition() + i->getItemPosition (true).getTopLeft() + Point<int> (20, i->getItemHeight() / 2);
 }
 
-void LibraryView::resized()     { tree->setBounds (getLocalBounds()); }
+void LibraryView::resized()
+{
+    tree->setBounds (getLocalBounds());
+    if (auto* r = tree->getRootItem())
+        r->treeHasChanged(); // names may need more or fewer lines
+}
 
 void LibraryView::paint (Graphics& g)
 {

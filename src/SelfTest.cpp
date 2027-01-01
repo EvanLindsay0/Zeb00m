@@ -429,6 +429,46 @@ namespace
         PNGImageFormat().writeImageToStream (c.createComponentSnapshot (c.getLocalBounds()), out);
     }
 
+    void testLooks (MainComponent& app, const File& wav, const File& out)
+    {
+        std::cout << "Colours and names" << std::endl;
+        auto f = look::font (14.5f, true);
+        auto fits = [&] (const String& s) { return GlyphArrangement::getStringWidth (f, s) <= 200.0f; };
+        const String spaced = "A song with quite a long name (Official Video)", solid = "Asongwithnospacesinitsveryverylongname";
+        auto a = look::wrap (spaced, f, 200, 2), b = look::wrap (solid, f, 200, 2);
+        check (a.size() == 2 && fits (a[0]) && fits (a[1]) && a.joinIntoString (" ") == spaced, "a long name goes over two lines, between words");
+        check (b.size() == 2 && fits (b[0]) && b.joinIntoString ({}) == solid, "a name without spaces does too");
+        check (look::wrap ("Short", f, 200, 2).size() == 1, "a short name stays on one line");
+
+        // One track of each kind, all playing the same sound.
+        auto& s = app.session;
+        s.newProject();
+        auto song = Session::loadSong (wav);
+        song->name = "Nemona Battle Theme - Pokemon Scarlet and Violet (Official Soundtrack)";
+        s.addSong (*song, 0.0);
+        auto parts = out.getChildFile ("kinds").getChildFile ("parts"); // laid out like the app's own folders
+        parts.createDirectory();
+        wav.copyFileTo (parts.getSiblingFile ("song.wav"));
+        parts.getSiblingFile ("name.txt").replaceWithText (song->name);
+        Array<File> files;
+        for (auto* p : { "vocals", "drums", "bass", "piano", "guitar", "other" })
+        {
+            files.add (parts.getChildFile (p + String (".wav")));
+            wav.copyFileTo (files.getLast());
+        }
+        s.addParts (*song, files, 0.0);
+        std::set<uint32> colours;
+        for (auto t : s.getTracks())
+            colours.insert (look::forPart (t->getClips()[0]->getName()).getARGB());
+        check (colours.size() == 7, "each kind of audio has its own colour");
+        const auto size = app.getBounds();
+        app.setSize (1360, 900);
+        app.timeline.zoomToFit();
+        screenshot (app, out.getChildFile ("10-colours.png"));
+        app.setBounds (size);
+        s.newProject();
+    }
+
     void testLibrary (MainComponent& app, PropertiesFile& settings, const Array<File>& files, const File& out)
     {
         std::cout << "Library" << std::endl;
@@ -445,6 +485,13 @@ namespace
         files[1].copyFileTo (b);
         files[0].copyFileTo (twin);
         root.getChildFile ("notes.txt").replaceWithText ("not a song");
+        // Folders the app makes for decoded songs: today's, and version 0.1's. The third only looks a little like one.
+        auto coded = root.getChildFile ("5a040b3bb2b6aef7f1550b0178f9da14"), older = root.getChildFile ("3fa9c07d51be2264"), mine = root.getChildFile ("20270101");
+        for (auto& f : { coded, older, mine })
+        {
+            f.createDirectory();
+            files[0].copyFileTo (f.getChildFile ("song.wav"));
+        }
 
         s.newProject();
         settings.setValue ("importFolder", root.getFullPathName());
@@ -454,6 +501,7 @@ namespace
         lib.setFolderOpen (games, true);
         lib.setFolderOpen (deep, true);
         check (listed (deep) && listed (b) && listed (twin), "opening subfolders shows the songs in them, copies of the same song included");
+        check (listed (mine) && ! listed (coded) && ! listed (older) && coded.getChildFile ("song.wav").existsAsFile(), "the app's own folders with random letters are left out, and left alone");
         check (! listed (root.getChildFile ("notes.txt")), "files that aren't audio are left out");
 
         lib.select ({ a.getFullPathName(), b.getFullPathName() });
@@ -678,6 +726,8 @@ int runSelfTest (const StringArray& args)
         if (args.contains ("--only-library"))
         {
             testLibrary (app, settings, files, out);
+            if (String error; auto song = Session::importAudio (files[0], error))
+                testLooks (app, song->wav, out);
             return failures;
         }
 
@@ -812,6 +862,7 @@ int runSelfTest (const StringArray& args)
         check (s.getTracks().size() == 1, "undo takes the copies away");
 
         testLibrary (app, settings, files, out);
+        testLooks (app, song->wav, out);
         testMatching (app, out);
         testNewParts (app, out);
         s.addSong (*song, 0.0);

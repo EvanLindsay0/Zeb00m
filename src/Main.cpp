@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "SelfTest.h"
 #include "Matching.h"
+#include "TitleBar.h"
 #include <iostream>
 #if JUCE_WINDOWS
  #define NOMINMAX
@@ -87,6 +88,7 @@ private:
             setResizeLimits (1120, 620, 10000, 10000);
             if (! restoreWindowStateFromString (p.getValue ("window")))
                 centreWithSize (getWidth(), getHeight());
+            matchTitleBar (*this);
             setVisible (true);
             main().grabKeyboardFocus();
         }

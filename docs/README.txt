@@ -6,6 +6,7 @@ To update, close Zeb00m and run the new installer. To remove it, use Windows Set
 
 - Import a song, or drop audio files on the window.
 - Match new songs: the first song you add sets the project's tempo and key. Songs you add after that are sped up or slowed down, and moved up or down a little, so they fit together with their beats lined up. Drum patterns follow the same tempo.
+- Colours show what each track and clip holds: whole songs are light grey, vocals yellow, drums red, bass blue, piano purple, guitar green and everything else teal.
 - Click a clip to see what was changed, turn matching off for it, or move its pitch. If the app heard the tempo, beat or key wrong, click Correct. Changing Tempo or Key at the top changes every song that follows it.
 - Songs played by people without a click track can drift in tempo. Those are left at their own speed.
 - Choose import folder: every song in that folder and its subfolders shows up in the list, as a tree you can open and close.
