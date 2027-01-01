@@ -160,7 +160,8 @@ int runSelfTest (const StringArray& args)
         check (! s.hasUnsavedChanges(), "nothing left unsaved");
         s.newProject();
         check (s.getTracks().isEmpty(), "new project is empty");
-        check (s.openProject (project, error) && error.isEmpty(), "reopen " + error);
+        const bool reopened = s.openProject (project, error) && error.isEmpty();
+        check (reopened, "reopen " + error);
         check (s.getTracks().size() == 2 && s.getTracks()[1]->getClips().size() == 2, "tracks and clips are back");
         check (std::abs (s.getTracks()[1]->getVolumePlugin()->getVolumeDb() + 6.0f) < 0.1f, "track volume is back");
         check (! s.openProject (out.getChildFile ("settings.xml"), error) && s.getTracks().size() == 2, "a wrong file is refused and the project stays open");
