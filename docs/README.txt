@@ -1,6 +1,8 @@
 Zeb00m
 
-Run Zeb00m.exe. Keep uv.exe next to it: it sets up song separation the first time you split a song.
+Open Zeb00m from the Start menu, or double-click a project (.zeb). If you unzipped it instead of installing it, run Zeb00m.exe and keep uv.exe next to it: it sets up song separation the first time you split a song.
+
+To update, close Zeb00m and run the new installer. To remove it, use Windows Settings > Apps. Your songs, projects and settings stay on your PC.
 
 - Import a song, or drop audio files on the window.
 - Match new songs: the first song you add sets the project's tempo and key. Songs you add after that are sped up or slowed down, and moved up or down a little, so they fit together with their beats lined up. Drum patterns follow the same tempo.

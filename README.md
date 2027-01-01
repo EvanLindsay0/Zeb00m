@@ -4,7 +4,9 @@ A lightweight music editor for Windows, for making mashups and adding new parts 
 
 ## Get it
 
-Every push builds and tests the app on Windows. Open the newest green run under **Actions > Windows build** and download **Zeb00m-Windows**. Unzip it and run `Zeb00m.exe`.
+Every push builds and tests the app on Windows. Open the newest green run under **Actions > Windows build** and download **Zeb00m-Setup.exe**. Run it to install or update Zeb00m. It isn't signed, so Windows may warn you first: click **More info**, then **Run anyway**.
+
+To run the app without installing it, download **Zeb00m-Windows** instead, unzip it and run `Zeb00m.exe`.
 
 ## Build it
 
@@ -14,6 +16,8 @@ Needs CMake, Visual Studio's C++ tools and the WebView2 package, which plays You
 cmake -S . -B build -DTRACKTION_DIR=path/to/tracktion_engine -DJUCE_WEBVIEW2_PACKAGE_LOCATION=path/to/webview2
 cmake --build build --config Release
 ```
+
+To make the installer, see the top of `installer/Zeb00m.iss`.
 
 To run the tests: `Zeb00m --selftest tests/songs --separate --fast`. They drive the real window and write screenshots to `selftest-output`.
 

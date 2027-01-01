@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Zeb00m VERSION 0.1.0 LANGUAGES C CXX)
+project(Zeb00m VERSION 0.2.0 LANGUAGES C CXX)
 
 # The audio engine (which brings JUCE with it). Point TRACKTION_DIR at a checkout
 # of the commit in engine-version.txt, with submodules.
@@ -16,6 +16,7 @@ add_subdirectory("${TRACKTION_DIR}/modules/juce" juce EXCLUDE_FROM_ALL)
 add_subdirectory("${TRACKTION_DIR}/modules" tracktion EXCLUDE_FROM_ALL)
 
 juce_add_gui_app(Zeb00m PRODUCT_NAME "Zeb00m" COMPANY_NAME "Zeb00m" BUNDLE_ID "app.zeb00m"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
     NEEDS_WEBVIEW2 ${WIN32})
 juce_generate_juce_header(Zeb00m)
 
