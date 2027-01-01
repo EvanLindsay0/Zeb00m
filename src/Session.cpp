@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "Mp3Writer.h"
 
 using namespace juce;
 
@@ -984,7 +985,7 @@ void Session::setBpm (double bpm)
 //==============================================================================
 namespace
 {
-    /** Writes the finished file. Stacked songs can add up to more than a WAV can hold, which would
+    /** Writes the finished file. Stacked songs can add up to more than a file can hold, which would
         distort, so a mix that is too loud is turned down by just enough. */
     String finishExport (const File& mix, const File& target, float& turnedDownDb)
     {
@@ -997,14 +998,18 @@ namespace
         float lowL, highL, lowR, highR;
         reader->readMaxLevels (0, reader->lengthInSamples, lowL, highL, lowR, highR);
         const auto peak = jmax (-lowL, highL, -lowR, highR);
-        const auto gain = peak > 1.0f ? 0.999f / peak : 1.0f;
-        turnedDownDb = peak > 1.0f ? -Decibels::gainToDecibels (gain) : 0.0f;
+        const bool isMp3 = target.hasFileExtension ("mp3");
+        const auto limit = isMp3 ? 0.97f : 1.0f; // an MP3's peaks can come out slightly higher than they went in
+        const auto gain = peak > limit ? limit * 0.999f / peak : 1.0f;
+        turnedDownDb = peak > limit ? -Decibels::gainToDecibels (gain) : 0.0f;
 
         TemporaryFile temp (target);
         {
             std::unique_ptr<OutputStream> out = temp.getFile().createOutputStream();
             std::unique_ptr<AudioFormatWriter> writer;
-            if (out != nullptr)
+            if (out != nullptr && isMp3)
+                writer = createMp3Writer (out, reader->sampleRate);
+            else if (out != nullptr)
                 writer = WavAudioFormat().createWriterFor (out, AudioFormatWriterOptions().withSampleRate (reader->sampleRate)
                                                                     .withNumChannels (2).withBitsPerSample (24));
             if (writer == nullptr)
@@ -1019,12 +1024,14 @@ namespace
                 if (! writer->writeFromAudioSampleBuffer (block, 0, n))
                     return "Couldn't finish writing. Is the disk full?";
             }
+            if (! writer->flush())
+                return "Couldn't finish writing. Is the disk full?";
         }
         return temp.overwriteTargetFileWithTemporary() ? String() : String ("Couldn't write to that file. Is it open in another app?");
     }
 }
 
-void Session::exportWav (const File& file, std::function<void (String, float)> finished)
+void Session::exportMix (const File& file, std::function<void (String, float)> finished)
 {
     if (exportHandle != nullptr)
         return finished ("An export is already running.", 0);

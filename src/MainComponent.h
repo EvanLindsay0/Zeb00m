@@ -44,7 +44,7 @@ private:
 
     look::TransportButton rewind { look::TransportButton::Shape::toStart }, play { look::TransportButton::Shape::play };
     juce::TextButton undo { "Undo" }, redo { "Redo" }, newButton { "New" }, open { "Open" },
-                     save { "Save" }, exportButton { "Export WAV" }, audio { "Audio" }, zoomIn { "+" }, zoomOut { "-" }, zoomFit { "Fit" };
+                     save { "Save" }, exportButton { "Export" }, audio { "Audio" }, zoomIn { "+" }, zoomOut { "-" }, zoomFit { "Fit" };
     juce::Label position, tempoLabel { {}, "Tempo" };
     juce::TextEditor tempo;
     juce::Label keyLabel { {}, "Key" };
@@ -93,6 +93,7 @@ private:
     void saveProject (std::function<void()> then = {});
     void chooseFile (const juce::String& title, const juce::File& start, const juce::String& pattern, int flags, std::function<void (const juce::File&)>);
     void showAudioSettings();
+    void exportMix (const juce::String& extension);
     void applyTempo();
     juce::File startFolder() const;
     juce::Rectangle<int> sidebarArea, panelArea, statusArea, headerArea, addTitleArea;

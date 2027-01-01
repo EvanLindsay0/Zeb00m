@@ -116,23 +116,13 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     zoomIn.onClick = [this] { timeline.zoomBy (1.5, 200); };
     zoomOut.onClick = [this] { timeline.zoomBy (1.0 / 1.5, 200); };
     zoomFit.onClick = [this] { timeline.zoomToFit(); };
+    exportButton.setTooltip ("Save the whole mix as a sound file");
     exportButton.onClick = [this]
     {
-        auto name = session.projectFile == File() ? String ("My mix") : session.projectFile.getFileNameWithoutExtension();
-        chooseFile ("Export the mix", startFolder().getChildFile (name + ".wav"), "*.wav",
-                    FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [this] (const File& f)
-        {
-            auto target = f.withFileExtension ("wav");
-            say ("Exporting...");
-            exportButton.setEnabled (false);
-            session.exportWav (target, [this, target] (String error, float turnedDown)
-            {
-                exportButton.setEnabled (true);
-                say (error.isNotEmpty() ? error
-                     : "Exported to " + target.getFullPathName()
-                         + (turnedDown > 0.05f ? ". The mix was too loud, so it was turned down " + String (turnedDown, 1) + " dB to avoid distortion." : String()));
-            });
-        });
+        PopupMenu m;
+        m.addItem ("MP3 (small, easy to share)", [this] { exportMix ("mp3"); });
+        m.addItem ("WAV (full quality)", [this] { exportMix ("wav"); });
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (exportButton));
     };
 
     importButton.onClick = [this]
@@ -386,6 +376,27 @@ void MainComponent::saveIfNeededThen (std::function<void()> next)
         if (r == 1)      saveProject (next);
         else if (r == 2) next();
     }));
+}
+
+void MainComponent::exportMix (const String& extension)
+{
+    auto name = session.projectFile == File() ? String ("My mix") : session.projectFile.getFileNameWithoutExtension();
+    chooseFile ("Export the mix", startFolder().getChildFile (name + "." + extension), "*." + extension,
+                FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [this, extension] (const File& f)
+    {
+        auto target = f;
+        if (! f.hasFileExtension (extension)) // typed without it, so the save window hasn't asked about replacing this name
+            target = f.getSiblingFile (f.getFileName() + "." + extension).getNonexistentSibling();
+        say ("Exporting...");
+        exportButton.setEnabled (false);
+        session.exportMix (target, [this, target] (String error, float turnedDown)
+        {
+            exportButton.setEnabled (true);
+            say (error.isNotEmpty() ? error
+                 : "Exported to " + target.getFullPathName()
+                     + (turnedDown > 0.05f ? ". The mix was too loud, so it was turned down " + String (turnedDown, 1) + " dB to avoid distortion." : String()));
+        });
+    });
 }
 
 void MainComponent::showAudioSettings()

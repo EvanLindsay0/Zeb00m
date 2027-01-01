@@ -22,11 +22,23 @@ juce_generate_juce_header(Zeb00m)
 file(GLOB PIANO_NOTES CONFIGURE_DEPENDS assets/piano/*.ogg)
 juce_add_binary_data(Zeb00mSounds SOURCES ${PIANO_NOTES})
 
+file(GLOB LAME_SOURCES third_party/lame/libmp3lame/*.c third_party/lame/libmp3lame/vector/*.c)
+add_library(lame STATIC ${LAME_SOURCES})
+target_include_directories(lame PUBLIC third_party/lame/include PRIVATE third_party/lame third_party/lame/libmp3lame)
+target_compile_definitions(lame PRIVATE HAVE_CONFIG_H=1)
+if(MSVC)
+    target_compile_definitions(lame PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+    target_compile_options(lame PRIVATE /w)
+else()
+    target_compile_options(lame PRIVATE -w)
+endif()
+
 target_sources(Zeb00m PRIVATE
     src/Main.cpp
     src/Instruments.cpp
     src/MainComponent.cpp
     src/Matching.cpp
+    src/Mp3Writer.cpp
     src/NoteEditor.cpp
     src/SelfTest.cpp
     src/Session.cpp
@@ -45,6 +57,7 @@ target_compile_definitions(Zeb00m PRIVATE
 
 target_link_libraries(Zeb00m PRIVATE
     Zeb00mSounds
+    lame
     tracktion::tracktion_core
     tracktion::tracktion_engine
     tracktion::tracktion_graph

@@ -111,9 +111,9 @@ public:
     void setBpm (double);
     double getBeatLength() const    { return 60.0 / getBpm(); }
 
-    /** Writes the whole mix to a WAV file. The callback gets an empty string on success, and how many
+    /** Writes the whole mix to a file: an MP3 when its name ends in .mp3, and a WAV otherwise. The callback gets an empty string on success, and how many
         dB the mix had to be turned down to avoid distortion. */
-    void exportWav (const juce::File&, std::function<void (juce::String error, float turnedDownDb)> finished);
+    void exportMix (const juce::File&, std::function<void (juce::String error, float turnedDownDb)> finished);
     bool isExporting() const        { return exportHandle != nullptr; }
 
     static juce::String partName (const juce::File& part);

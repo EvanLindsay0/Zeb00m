@@ -61,7 +61,7 @@ namespace
     {
         bool done = false;
         String error;
-        s.exportWav (f, [&] (String e, float) { done = true; error = e; });
+        s.exportMix (f, [&] (String e, float) { done = true; error = e; });
         if (! waitFor ([&] { return done; }, 240) || error.isNotEmpty())
             std::cout << "  export: " << (error.isEmpty() ? String ("timed out") : error) << std::endl;
         return done && error.isEmpty() && f.existsAsFile();
@@ -674,6 +674,24 @@ int runSelfTest (const StringArray& args)
             check (d < -50.0, "the export matches the song (" + String (d, 1) + " dB)");
         }
 
+        auto mp3 = out.getChildFile ("one-song.mp3");
+        check (exportTo (s, mp3), "export an MP3");
+        double r3 = 0;
+        auto packed = read (mp3, r3);
+        check (r3 == r2 && std::abs (packed.getNumSamples() - mixed.getNumSamples()) < 4000, "the MP3 is as long as the WAV");
+        // MP3 always adds a short silence at the front, which most players skip.
+        double closest = 0;
+        int silence = 0;
+        for (int i = 0; i < 3000; ++i)
+            if (auto d = difference (mixed, packed, (int) r2 * 5, 8192, i); d < closest)
+            {
+                closest = d;
+                silence = i;
+            }
+        closest = difference (mixed, packed, (int) r2, (int) r2 * 20, silence);
+        check (closest < -18.0, "the MP3 sounds like the WAV (" + String (closest, 1) + " dB, " + String (silence) + " samples later)");
+        check (mp3.getSize() < wav.getSize() / 5, "and is much smaller (" + String (mp3.getSize() / 1024) + " KB instead of " + String (wav.getSize() / 1024) + " KB)");
+
         // Three copies at once add up to more than a WAV can hold.
         s.addSong (*song, 0.0);
         s.addSong (*song, 0.0);
@@ -681,6 +699,10 @@ int runSelfTest (const StringArray& args)
         auto loud = read (out.getChildFile ("too-loud.wav"), r2);
         auto peak = loud.getMagnitude (0, loud.getNumSamples());
         check (peak > 0.99f && peak < 1.0f, "it is turned down instead of distorting");
+        check (exportTo (s, out.getChildFile ("too-loud.mp3")), "export it as an MP3");
+        loud = read (out.getChildFile ("too-loud.mp3"), r2);
+        peak = loud.getMagnitude (0, loud.getNumSamples());
+        check (peak > 0.93f && peak < 1.0f, "the MP3 isn't distorted either (peak " + String (peak, 3) + ")");
         s.undo();
         s.undo();
         check (s.getTracks().size() == 1, "undo takes the copies away");

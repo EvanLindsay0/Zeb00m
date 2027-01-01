@@ -13,6 +13,7 @@ Run Zeb00m.exe. Keep uv.exe next to it: it sets up song separation the first tim
 - Drum pattern and Piano part add a track of your own at the playhead. Click in the grid below to place hits or notes, right-click to delete. Drag the clip's right edge to repeat the pattern for longer. Double-click an empty spot on the track to add another pattern.
 - Left and right arrow keys move the selected clips by a beat. Hold Shift for a bar, or Alt for a tiny step.
 - Space plays and pauses. C cuts at the playhead. Ctrl+D repeats. Delete deletes. Ctrl+Z undoes. Ctrl+mouse wheel zooms.
+- Export saves the whole mix as an MP3 (320 kbps) or a WAV.
 - Hold Alt while dragging to ignore the beat grid.
 
 Projects (.zeb) point to decoded songs kept in Documents\Zeb00m\Audio, so keep that folder. The files in Separated songs are usually the same files under readable names. You can rename or delete those, but editing one in another program can change it in your projects, so work on a copy.
@@ -20,4 +21,5 @@ Projects (.zeb) point to decoded songs kept in Documents\Zeb00m\Audio, so keep t
 Source code: https://github.com/EvanLindsay0/Zeb00m
 Zeb00m is free software under the GNU Affero General Public License v3. uv is by Astral, under the MIT or Apache 2.0 licence.
 Changing speed and pitch: Signalsmith Stretch, copyright 2022-2025 Geraint Luff / Signalsmith Audio Ltd., under the MIT licence.
+MP3 encoding: LAME 3.100 (https://lame.sourceforge.io), under the GNU LGPL, version 2 or later. Its source is in the third_party folder of Zeb00m's source code.
 Piano sounds: Salamander Grand Piano V3 by Alexander Holm, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), shortened.
