@@ -2,6 +2,11 @@
 #include "SelfTest.h"
 #include "Matching.h"
 #include <iostream>
+#if JUCE_WINDOWS
+ #define NOMINMAX
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+#endif
 
 using namespace juce;
 
@@ -33,6 +38,9 @@ public:
             return quit();
         }
 
+       #if JUCE_WINDOWS
+        CreateMutexW (nullptr, FALSE, L"Zeb00mIsOpen"); // the installer looks for this. Windows lets go of it when the app ends
+       #endif
         LookAndFeel::setDefaultLookAndFeel (&style);
         PropertiesFile::Options o;
         o.applicationName = "Zeb00m";

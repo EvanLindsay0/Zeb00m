@@ -37,14 +37,18 @@ jobs:
           mkdir -p dist/Zeb00m
           cp "build/Zeb00m_artefacts/Release/Zeb00m.exe" LICENSE docs/README.txt dist/Zeb00m/
           cp "$(find uv-package -name uv.exe | head -1)" dist/Zeb00m/
-      - name: Test the app, including separation
-        shell: bash
+      - name: Make the installer
+        shell: pwsh
         run: |
-          export ZEB00M_HOME="$(cygpath -w "$RUNNER_TEMP/zeb00m-home")"
-          cp -r tests/songs "$RUNNER_TEMP/songs"
-          dist/Zeb00m/Zeb00m.exe --selftest "$(cygpath -w "$RUNNER_TEMP/songs")" --separate --fast | tee selftest.txt
-          cat "$RUNNER_TEMP/zeb00m-home/separation/last-error.txt" 2>/dev/null || true
-          grep -q "All checks passed" selftest.txt
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(Zeb00m VERSION ([\d.]+)').Groups[1].Value
+          $icon = (Get-ChildItem build/Zeb00m_artefacts -Recurse -Filter icon.ico | Select-Object -First 1).FullName
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$version" "/DAppFolder=$PWD\dist\Zeb00m" "/DIcon=$icon" "/O$PWD\setup" installer\Zeb00m.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Test the installer and the installed app, including separation
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse tests/songs "$env:RUNNER_TEMP/songs"
+          ./installer/test.ps1 -Setup "$PWD\setup\Zeb00m-Setup.exe" -Songs "$env:RUNNER_TEMP\songs"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -54,3 +58,7 @@ jobs:
         with:
           name: Zeb00m-Windows
           path: dist
+      - uses: actions/upload-artifact@v7
+        with:
+          path: setup/Zeb00m-Setup.exe
+          archive: false # downloads as the installer itself, not a zip
