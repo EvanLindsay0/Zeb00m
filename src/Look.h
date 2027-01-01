@@ -33,6 +33,9 @@ namespace look
             setColour (TextButton::buttonOnColourId, text);
             setColour (TextButton::textColourOffId, text);
             setColour (TextButton::textColourOnId, ground);
+            setColour (ToggleButton::textColourId, text);
+            setColour (ToggleButton::tickColourId, text);
+            setColour (ToggleButton::tickDisabledColourId, quiet);
             setColour (Label::textColourId, text);
             setColour (TextEditor::backgroundColourId, ground);
             setColour (TextEditor::textColourId, text);

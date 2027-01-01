@@ -23,6 +23,8 @@ Session::Session() : engine ("Zeb00m", std::make_unique<te::UIBehaviour>(), std:
 
 Session::~Session()
 {
+    stopRendering = true;
+    renderers.removeAllJobs (true, 30000);
     exportHandle.reset();
     if (edit != nullptr)
         edit->getTransport().stop (false, true);
@@ -31,6 +33,7 @@ Session::~Session()
 //==============================================================================
 void Session::adopt (std::unique_ptr<te::Edit> newEdit, const File& file)
 {
+    waiting.clear(); // changes meant for the old project
     exportHandle.reset();
     auto old = std::move (edit);
     if (old != nullptr)
@@ -75,13 +78,14 @@ bool Session::openProject (const File& file, String& error)
     for (auto t : te::getAudioTracks (*e))
         for (auto c : t->getClips())
             if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
-                if (! w->getSourceFileReference().getFile().existsAsFile())
+                if (auto source = w->getSourceFileReference().getFile(); ! source.existsAsFile() && (getOriginal (*w) == source || ! getOriginal (*w).existsAsFile()))
                     missing.addIfNotAlreadyThere (w->getName());
 
     if (! missing.isEmpty())
         error = "Opened, but some audio is missing: " + missing.joinIntoString (", ");
 
     adopt (std::move (e), file);
+    restoreMissing();
     return true;
 }
 
@@ -230,9 +234,7 @@ std::vector<Song> Session::getSongsInProject() const
         for (auto c : t->getClips())
             if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
             {
-                auto f = w->getSourceFileReference().getFile();
-                if (f.getFileName() != "song.wav")
-                    f = f.getParentDirectory().getSiblingFile ("song.wav");
+                auto f = songOf (getOriginal (*w));
                 if (! f.existsAsFile() || std::any_of (songs.begin(), songs.end(), [&] (auto& s) { return s.wav == f; }))
                     continue;
                 auto name = f.getSiblingFile ("name.txt").loadFileAsString();
@@ -300,20 +302,49 @@ void Session::addParts (const Song& song, const Array<File>& parts, double start
 
 void Session::replaceWithParts (const Song& song, const Array<File>& parts, double startIfUnused)
 {
+    auto usesSong = [this, wav = song.wav]
+    {
+        std::vector<te::WaveAudioClip*> uses;
+        for (auto c : getAudioClips())
+            if (getOriginal (*c) == wav)
+                uses.push_back (c);
+        return uses;
+    };
+    if (usesSong().empty())
+        return addMatched (song, parts, startIfUnused);
+
+    // Each part takes over the speed and pitch of the clip it replaces. Drums have no key to change.
+    auto partMatch = [] (const File& part, Match m)
+    {
+        if (part.getFileName() == "drums.wav")
+        {
+            m.followsKey = false;
+            m.semitones = m.extraSemitones;
+        }
+        return m;
+    };
+    make ({ [this, parts, usesSong, partMatch]
+    {
+        std::vector<stretching::Recipe> needs;
+        for (auto u : usesSong())
+            for (auto& p : parts)
+                needs.push_back (recipeFor (p, partMatch (p, getMatch (*u))));
+        return needs;
+    },
+    [this, song, parts, partMatch]
+    {
     startStep();
-    bool found = false;
 
     for (auto track : getTracks())
     {
         Array<te::WaveAudioClip*> uses;
         for (auto c : track->getClips())
             if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
-                if (w->getSourceFileReference().getFile() == song.wav)
+                if (getOriginal (*w) == song.wav)
                     uses.add (w);
         if (uses.isEmpty())
             continue;
 
-        found = true;
         te::Track* after = track;
         for (auto& part : parts)
         {
@@ -321,8 +352,9 @@ void Session::replaceWithParts (const Song& song, const Array<File>& parts, doub
             t->setName (partName (part) + ", " + song.name);
             t->getVolumePlugin()->setVolumeDb (track->getVolumePlugin()->getVolumeDb());
             for (auto u : uses)
-                if (auto c = insertClip (*t, partName (part), part, u->getPosition()))
+                if (auto match = partMatch (part, getMatch (*u)); auto c = insertClip (*t, partName (part), recipeFor (part, match).result(), u->getPosition()))
                 {
+                    setMatchOf (*c, part, match);
                     c->setGainDB (u->getGainDB());
                     c->setFadeIn (u->getFadeIn());
                     c->setFadeOut (u->getFadeOut());
@@ -336,9 +368,353 @@ void Session::replaceWithParts (const Song& song, const Array<File>& parts, doub
             edit->deleteTrack (track);
     }
 
-    if (! found)
-        insertParts (song, parts, startIfUnused);
     changed();
+    } });
+}
+
+//==============================================================================
+namespace
+{
+    const Identifier originalID ("zebOriginal"), followsTempoID ("zebFollowsTempo"), followsKeyID ("zebFollowsKey"), extraID ("zebExtraSemitones"),
+                     speedID ("zebSpeed"), semitonesID ("zebSemitones"), keyID ("zebKey");
+}
+
+File Session::getOriginal (te::Clip& c)
+{
+    auto path = c.state[originalID].toString();
+    return File::isAbsolutePath (path) ? File (path) : c.getSourceFileReference().getFile();
+}
+
+File Session::songOf (const File& original)
+{
+    return original.getFileName() == "song.wav" ? original : original.getParentDirectory().getSiblingFile ("song.wav");
+}
+
+Session::Match Session::getMatch (te::Clip& c) const
+{
+    return { c.state[followsTempoID], c.state[followsKeyID], c.state[extraID], c.state.getProperty (speedID, 1.0), c.state[semitonesID] };
+}
+
+void Session::setMatchOf (te::WaveAudioClip& c, const File& original, const Match& m)
+{
+    auto um = &edit->getUndoManager();
+    c.state.setProperty (originalID, original.getFullPathName(), um);
+    c.state.setProperty (followsTempoID, m.followsTempo, um);
+    c.state.setProperty (followsKeyID, m.followsKey, um);
+    c.state.setProperty (extraID, m.extraSemitones, um);
+    c.state.setProperty (speedID, m.speed, um);
+    c.state.setProperty (semitonesID, m.semitones, um);
+}
+
+stretching::Recipe Session::recipeFor (const File& original, const Match& m)    { return { original, m.speed, m.semitones }; }
+
+int Session::getKey() const     { return edit->state.getProperty (keyID, -1); }
+
+double Session::speedFor (const SongInfo& info, double projectBpm) const
+{
+    if (info.bpm <= 0)
+        return 1.0;
+    double best = projectBpm / info.bpm;
+    for (auto times : { 0.25, 0.5, 2.0, 4.0 })
+        if (auto s = projectBpm / (info.bpm * times); std::abs (std::log (s)) < std::abs (std::log (best)) - 1e-9)
+            best = s;
+    return best;
+}
+
+std::vector<te::WaveAudioClip*> Session::getAudioClips() const
+{
+    std::vector<te::WaveAudioClip*> clips;
+    for (auto t : getTracks())
+        for (auto c : t->getClips())
+            if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
+                clips.push_back (w);
+    return clips;
+}
+
+std::vector<Session::Target> Session::targetsFor (double bpm, int key, const std::function<void (te::WaveAudioClip&, Match&)>& change) const
+{
+    std::vector<Target> targets;
+    for (auto c : getAudioClips())
+    {
+        auto now = getMatch (*c), m = now;
+        if (change)
+            change (*c, m);
+        auto original = getOriginal (*c);
+        auto info = SongInfo::load (songOf (original)).value_or (SongInfo());
+        m.speed = m.followsTempo ? speedFor (info, bpm) : 1.0;
+        m.semitones = jlimit (-24, 24, m.extraSemitones + (m.followsKey ? SongInfo::semitonesBetween (info.key, key) : 0));
+        if (! original.existsAsFile())
+        {
+            m.speed = now.speed; // nothing to make a new version from
+            m.semitones = now.semitones;
+        }
+        targets.push_back ({ c, m, recipeFor (original, m) });
+    }
+    return targets;
+}
+
+/** Swaps the clip's audio for the version at the new speed and pitch. It keeps its start and the same piece of music. */
+void Session::retune (const Target& t)
+{
+    auto was = getMatch (*t.clip);
+    auto pos = t.clip->getPosition();
+    const auto scale = was.speed / t.match.speed;
+    const auto file = t.recipe.result();
+    if (t.clip->getSourceFileReference().getFile() != file)
+        t.clip->getSourceFileReference().setToFile (file, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
+    if (std::abs (scale - 1.0) > 1e-9)
+        t.clip->setPosition ({ { pos.getStart(), pos.getLength() * scale }, pos.getOffset() * scale });
+    setMatchOf (*t.clip, t.recipe.original, t.match);
+}
+
+/** Moves a clip by as little as possible so that the song's bars start on the project's grid. */
+void Session::putOnBeat (te::WaveAudioClip& c, const SongInfo& info, double grid)
+{
+    if (info.bpm <= 0)
+        return;
+    auto pos = c.getPosition();
+    auto bar = pos.getStart().inSeconds() - pos.getOffset().inSeconds() + info.firstBar / getMatch (c).speed;
+    auto start = pos.getStart().inSeconds() + std::round (bar / grid) * grid - bar;
+    while (start < -1e-6)
+        start += grid;
+    c.setStart (at (jmax (0.0, start)), false, true);
+}
+
+void Session::make (Change c)
+{
+    waiting.push_back (std::move (c));
+    if (waiting.size() == 1 && ! rendering)
+        runNextChange();
+}
+
+void Session::runNextChange()
+{
+    while (! waiting.empty())
+    {
+        std::vector<stretching::Recipe> missing;
+        for (auto& r : waiting.front().needs())
+            if (! r.isReady() && std::find (missing.begin(), missing.end(), r) == missing.end())
+                missing.push_back (r);
+
+        if (missing.empty())
+        {
+            auto next = std::move (waiting.front());
+            waiting.pop_front();
+            next.apply();
+            continue;
+        }
+        if (++waiting.front().attempts > 5)
+        {
+            waiting.pop_front();
+            if (onMatching) onMatching (isMatching(), "Couldn't match the songs, because the project kept changing. Try again.");
+            continue;
+        }
+        if (onMatching) onMatching (true, {});
+        return render (missing, [this] (bool ok)
+        {
+            String error;
+            if (! ok && ! waiting.empty())
+            {
+                waiting.pop_front();
+                error = "Couldn't change the song's speed or pitch. Is the disk full?";
+            }
+            runNextChange();
+            if (onMatching && waiting.empty()) onMatching (false, error);
+        });
+    }
+}
+
+void Session::render (std::vector<stretching::Recipe> recipes, std::function<void (bool)> done)
+{
+    struct Batch { std::atomic<int> left; std::atomic<bool> ok { true }; };
+    auto batch = std::make_shared<Batch>();
+    batch->left = (int) recipes.size();
+    rendering = true;
+    for (auto& r : recipes)
+        renderers.addJob ([this, r, batch, done, weak = WeakReference<Session> (this)]
+        {
+            if (! stretching::make (r, stopRendering))
+                batch->ok = false;
+            if (--batch->left == 0)
+                MessageManager::callAsync ([weak, batch, done]
+                {
+                    if (weak == nullptr)
+                        return;
+                    weak->rendering = false;
+                    done (batch->ok);
+                });
+        });
+}
+
+void Session::addMatched (const Song& song, const Array<File>& parts, double start, std::function<void (te::EditItemID)> done)
+{
+    // Worked out again at each step, since the project's tempo may change while audio is being made.
+    auto files = parts.isEmpty() ? Array<File> { song.wav } : parts;
+    auto plan = [this, song] (const File& file)
+    {
+        auto info = SongInfo::load (song.wav).value_or (SongInfo());
+        const bool first = getTracks().isEmpty();
+        Match m;
+        m.followsTempo = info.bpm > 0 && info.steady;
+        m.followsKey = info.key >= 0 && info.keyIsClear && file.getFileName() != "drums.wav";
+        if (m.followsTempo && ! first)
+            m.speed = speedFor (info, getBpm());
+        if (m.followsKey && ! first)
+            m.semitones = SongInfo::semitonesBetween (info.key, getKey());
+        return m;
+    };
+    make ({ [files, plan]
+    {
+        std::vector<stretching::Recipe> needs;
+        for (auto& f : files)
+            needs.push_back (recipeFor (f, plan (f)));
+        return needs;
+    },
+    [this, song, parts, files, plan, start, done]
+    {
+        auto info = SongInfo::load (song.wav).value_or (SongInfo());
+        std::vector<Match> matches;
+        for (auto& f : files)
+            matches.push_back (plan (f));
+        const bool first = getTracks().isEmpty();
+        startStep();
+        if (first && info.bpm > 0 && info.steady)
+            edit->tempoSequence.getTempo (0)->setBpm (jlimit (40.0, 240.0, info.bpm));
+        if ((first || getKey() < 0) && info.key >= 0 && info.keyIsClear)
+            edit->state.setProperty (keyID, info.key, &edit->getUndoManager());
+
+        te::EditItemID firstClip;
+        for (size_t i = 0; i < matches.size(); ++i)
+        {
+            auto& f = files.getReference ((int) i);
+            auto name = parts.isEmpty() ? song.name : partName (f);
+            if (auto t = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr))
+            {
+                t->setName (parts.isEmpty() ? name : name + ", " + song.name);
+                if (auto c = insertClip (*t, name, recipeFor (f, matches[i]).result(), { { at (start), lasting (song.length / matches[i].speed) }, {} }))
+                {
+                    setMatchOf (*c, f, matches[i]);
+                    if (! firstClip.isValid()) firstClip = c->itemID;
+                    if (matches[i].followsTempo)
+                    {
+                        // The song's first bar goes on the beat that was asked for, a bar later if its lead-in wouldn't fit.
+                        auto s = std::round (start / getBeatLength()) * getBeatLength() - info.firstBar / matches[i].speed;
+                        while (s < -1e-6)
+                            s += getBeatLength() * 4;
+                        c->setStart (at (jmax (0.0, s)), false, true);
+                    }
+                }
+            }
+        }
+        changed();
+        if (done) done (firstClip);
+    } });
+}
+
+void Session::setMatch (const std::vector<te::EditItemID>& ids, std::function<void (Match&)> change)
+{
+    auto wanted = [ids, change] (te::WaveAudioClip& c, Match& m)
+    {
+        if (std::find (ids.begin(), ids.end(), c.itemID) != ids.end())
+            change (m);
+    };
+    make ({ [this, wanted]
+    {
+        std::vector<stretching::Recipe> needs;
+        for (auto& t : targetsFor (getBpm(), getKey(), wanted))
+            needs.push_back (t.recipe);
+        return needs;
+    },
+    [this, wanted]
+    {
+        startStep();
+        for (auto& t : targetsFor (getBpm(), getKey(), wanted))
+        {
+            const bool starting = t.match.followsTempo && ! getMatch (*t.clip).followsTempo;
+            retune (t);
+            if (starting)
+                if (auto info = SongInfo::load (songOf (t.recipe.original)))
+                    putOnBeat (*t.clip, *info, getBeatLength());
+        }
+        changed();
+    } });
+}
+
+void Session::correct (const File& songWav, const SongInfo& info)
+{
+    info.save (songWav);
+    auto concerned = [songWav] (const Target& t) { return songOf (t.recipe.original) == songWav; };
+    make ({ [this, concerned]
+    {
+        std::vector<stretching::Recipe> needs;
+        for (auto& t : targetsFor (getBpm(), getKey()))
+            if (concerned (t))
+                needs.push_back (t.recipe);
+        return needs;
+    },
+    [this, concerned, info]
+    {
+        startStep();
+        for (auto& t : targetsFor (getBpm(), getKey()))
+            if (concerned (t))
+            {
+                retune (t);
+                if (t.match.followsTempo)
+                    putOnBeat (*t.clip, info, getBeatLength());
+            }
+        changed();
+    } });
+}
+
+void Session::setKey (int key)
+{
+    make ({ [this, key]
+    {
+        std::vector<stretching::Recipe> needs;
+        for (auto& t : targetsFor (getBpm(), key))
+            needs.push_back (t.recipe);
+        return needs;
+    },
+    [this, key]
+    {
+        startStep();
+        edit->state.setProperty (keyID, key, &edit->getUndoManager());
+        for (auto& t : targetsFor (getBpm(), key))
+            retune (t);
+        changed();
+    } });
+}
+
+void Session::tidyLibrary()
+{
+    const auto old = Time::getCurrentTime() - RelativeTime::days (30);
+    for (auto& song : audioFolder().findChildFiles (File::findDirectories, false))
+        for (auto& f : song.getChildFile ("matched").findChildFiles (File::findFiles, false, "*.wav"))
+            if (f.getLastModificationTime() < old)
+                f.deleteFile();
+}
+
+void Session::restoreMissing()
+{
+    // Stretched audio can always be made again from the song, so a missing file is no loss.
+    std::vector<stretching::Recipe> missing;
+    for (auto c : getAudioClips())
+    {
+        auto r = recipeFor (getOriginal (*c), getMatch (*c));
+        if (! r.isReady() && r.original.existsAsFile())
+            missing.push_back (r);
+        else if (! r.changesNothing())
+            r.result().setLastModificationTime (Time::getCurrentTime()); // still in use, see tidyLibrary
+    }
+    if (missing.empty())
+        return;
+    make ({ [missing] { return missing; }, [this, missing]
+    {
+        for (auto& r : missing)
+            engine.getAudioFileManager().forceFileUpdate (te::AudioFile (engine, r.result()));
+        edit->restartPlayback();
+        changed();
+    } });
 }
 
 //==============================================================================
@@ -574,9 +950,35 @@ double Session::getBpm() const      { return edit->tempoSequence.getTempo (0)->g
 
 void Session::setBpm (double bpm)
 {
-    startStep();
-    edit->tempoSequence.getTempo (0)->setBpm (jlimit (40.0, 240.0, bpm));
-    changed();
+    bpm = jlimit (40.0, 240.0, bpm);
+    make ({ [this, bpm]
+    {
+        std::vector<stretching::Recipe> needs;
+        for (auto& t : targetsFor (bpm, getKey()))
+            needs.push_back (t.recipe);
+        return needs;
+    },
+    [this, bpm]
+    {
+        // Clips that follow the tempo stay on the same beat.
+        auto targets = targetsFor (bpm, getKey());
+        std::vector<double> beats;
+        for (auto& t : targets)
+            beats.push_back (t.clip->getPosition().getStart().inSeconds() / getBeatLength());
+        startStep();
+        std::vector<te::ClipPosition> before;
+        for (auto& t : targets)
+            before.push_back (t.clip->getPosition());
+        edit->tempoSequence.getTempo (0)->setBpm (bpm);
+        for (size_t i = 0; i < targets.size(); ++i)
+            if (targets[i].match.followsTempo)
+            {
+                targets[i].clip->setPosition (before[i]); // the engine may have moved it already
+                retune (targets[i]);
+                targets[i].clip->setStart (at (beats[i] * getBeatLength()), false, true);
+            }
+        changed();
+    } });
 }
 
 //==============================================================================

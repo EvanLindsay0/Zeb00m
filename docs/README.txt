@@ -3,6 +3,9 @@ Zeb00m
 Run Zeb00m.exe. Keep uv.exe next to it: it sets up song separation the first time you split a song.
 
 - Import a song, or drop audio files on the window.
+- Match new songs: the first song you add sets the project's tempo and key. Songs you add after that are sped up or slowed down, and moved up or down a little, so they fit together with their beats lined up. Drum patterns follow the same tempo.
+- Click a clip to see what was changed, turn matching off for it, or move its pitch. If the app heard the tempo, beat or key wrong, click Correct. Changing Tempo or Key at the top changes every song that follows it.
+- Songs played by people without a click track can drift in tempo. Those are left at their own speed.
 - Choose import folder: songs you put in that folder show up in the list.
 - Search YouTube: find a song and play it inside the app. Needs a free Google key, and the app shows you how to get one.
 - Split into parts: the first time takes a few extra minutes and needs the internet and about 1 GB of disk space.
@@ -16,4 +19,5 @@ Projects (.zeb) point to decoded songs kept in Documents\Zeb00m\Audio, so keep t
 
 Source code: https://github.com/EvanLindsay0/Zeb00m
 Zeb00m is free software under the GNU Affero General Public License v3. uv is by Astral, under the MIT or Apache 2.0 licence.
+Changing speed and pitch: Signalsmith Stretch, copyright 2022-2025 Geraint Luff / Signalsmith Audio Ltd., under the MIT licence.
 Piano sounds: Salamander Grand Piano V3 by Alexander Holm, licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), shortened.

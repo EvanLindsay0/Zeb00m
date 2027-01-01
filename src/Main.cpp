@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 #include "SelfTest.h"
+#include "Matching.h"
+#include <iostream>
 
 using namespace juce;
 
@@ -8,7 +10,7 @@ class Zeb00mApp : public JUCEApplication
 public:
     const String getApplicationName() override      { return "Zeb00m"; }
     const String getApplicationVersion() override   { return ProjectInfo::versionString; }
-    bool moreThanOneInstanceAllowed() override      { return getCommandLineParameters().contains ("--selftest"); }
+    bool moreThanOneInstanceAllowed() override      { return getCommandLineParameters().contains ("--selftest") || getCommandLineParameters().contains ("--analyse"); }
 
     void initialise (const String&) override
     {
@@ -17,6 +19,18 @@ public:
         {
             MessageManager::callAsync ([this, args] { setApplicationReturnValue (runSelfTest (args)); quit(); });
             return;
+        }
+
+        if (args.contains ("--analyse")) // prints what the app hears in some WAV files, for checking accuracy
+        {
+            for (auto& a : args)
+                if (a.endsWithIgnoreCase (".wav"))
+                {
+                    auto i = SongInfo::analyse (File::getCurrentWorkingDirectory().getChildFile (a));
+                    std::cout << File (a).getFileName() << "\t" << i.bpm << "\t" << i.firstBar << "\t" << (i.steady ? "steady" : "varies")
+                              << "\t" << SongInfo::keyName (i.key) << "\t" << (i.keyIsClear ? "clear" : "unclear") << std::endl;
+                }
+            return quit();
         }
 
         LookAndFeel::setDefaultLookAndFeel (&style);

@@ -38,8 +38,9 @@ struct MainComponent::SongRow : Component
 MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p)
 {
     for (auto* c : std::initializer_list<Component*> { &timeline, &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut,
-                                                       &zoomFit, &position, &tempoLabel, &tempo, &songView, &importButton, &folderButton, 
-                                                       &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel, &drumsButton, &pianoButton })
+                                                       &zoomFit, &position, &tempoLabel, &tempo, &keyLabel, &key, &matchNew, &songView, &importButton, &folderButton, 
+                                                       &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel, &drumsButton, &pianoButton,
+                                                       &followTempo, &followKey, &pitch, &pitchLabel, &matchInfo, &correct })
         addAndMakeVisible (c);
     addAndMakeVisible (youtubeButton);
     addChildComponent (youtubePanel);
@@ -52,7 +53,8 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
 
     // Buttons must not swallow the space bar, which always plays and pauses.
     for (auto* b : std::initializer_list<Component*> { &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut, &zoomFit,
-                     &importButton, &folderButton, &youtubeButton, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton })
+                     &importButton, &folderButton, &youtubeButton, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton,
+                     &key, &matchNew, &followTempo, &followKey, &correct })
         b->setWantsKeyboardFocus (false);
     setWantsKeyboardFocus (true);
 
@@ -80,6 +82,21 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     tempo.onReturnKey = [this] { applyTempo(); grabKeyboardFocus(); };
     tempo.onEscapeKey = [this] { tempo.setText (String (session.getBpm()), false); grabKeyboardFocus(); };
     tempo.onFocusLost = [this] { applyTempo(); };
+
+    keyLabel.setColour (Label::textColourId, look::quiet);
+    key.setTitle ("Key of the project");
+    key.setTooltip ("Songs that follow the project's key are moved up or down to fit it");
+    key.addItem ("None", 1);
+    key.addSeparator();
+    for (int i = 0; i < 24; ++i)
+    {
+        if (i == 12) key.addSeparator();
+        key.addItem (SongInfo::keyName (i), i + 2);
+    }
+    key.onChange = [this] { if (auto id = key.getSelectedId(); id > 0 && jmax (-1, id - 2) != session.getKey()) session.setKey (jmax (-1, id - 2)); };
+    matchNew.setTooltip ("Play songs you add at the project's tempo and in its key, with their beats lined up");
+    matchNew.setToggleState (settings.getBoolValue ("matchNew", true), dontSendNotification);
+    matchNew.onClick = [this] { settings.setValue ("matchNew", matchNew.getToggleState()); };
 
     rewind.onClick = [this] { session.edit->getTransport().setPosition ({}); };
     play.onClick = [this] { togglePlay(); };
@@ -182,6 +199,31 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     setUp (gain, -30.0, 12.0, 0.1, " dB", [this] (double v) { session.setClipGain (timeline.selection, (float) v); });
     setUp (fadeIn, 0.0, 10.0, 0.05, " s", [this] (double v) { session.setClipFade (timeline.selection, true, v); });
     setUp (fadeOut, 0.0, 10.0, 0.05, " s", [this] (double v) { session.setClipFade (timeline.selection, false, v); });
+    pitch.setSliderStyle (Slider::LinearHorizontal);
+    pitch.setTextBoxStyle (Slider::TextBoxRight, false, 64, 24);
+    pitch.setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
+    pitch.setRange (-12.0, 12.0, 1.0);
+    pitch.setScrollWheelEnabled (false);
+    pitch.setMouseClickGrabsKeyboardFocus (false);
+    pitch.setChangeNotificationOnlyOnRelease (true); // each new pitch takes a moment to make
+    pitch.setDoubleClickReturnValue (true, 0.0);
+    pitch.setTitle ("Pitch in semitones");
+    pitch.setTooltip ("Semitones up or down, on top of following the key. Double-click for none.");
+    pitch.onValueChange = [this] { session.setMatch (timeline.selection, [v = roundToInt (pitch.getValue())] (Session::Match& m) { m.extraSemitones = v; }); };
+    followTempo.onClick = [this] { session.setMatch (timeline.selection, [on = followTempo.getToggleState()] (Session::Match& m) { m.followsTempo = on; }); };
+    followKey.onClick = [this]
+    {
+        const bool on = followKey.getToggleState();
+        if (auto c = selectedAudio(); on && c != nullptr && session.getKey() < 0)
+            if (auto info = SongInfo::load (Session::songOf (Session::getOriginal (*c))))
+                session.setKey (info->key); // nothing to follow yet, so this song sets it
+        session.setMatch (timeline.selection, [on] (Session::Match& m) { m.followsKey = on; });
+    };
+    correct.setTooltip ("Fix the song's tempo, beat or key if the app heard it wrong");
+    correct.onClick = [this] { showCorrections(); };
+    matchInfo.setColour (Label::textColourId, look::quiet);
+    matchInfo.setMinimumHorizontalScale (0.8f);
+
     gain.setDoubleClickReturnValue (true, 0.0);
     gain.setTitle ("Clip volume");
     fadeIn.setTitle ("Fade in");
@@ -205,7 +247,12 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
         rebuildSongRows();
     };
 
-    session.onChange = [this] { timeline.rebuild(); refreshSongs(); if (onTitleChange) onTitleChange(); };
+    session.onChange = [this] { timeline.rebuild(); refreshSongs(); refreshSelection(); if (onTitleChange) onTitleChange(); };
+    session.onMatching = [this] (bool busy, String error)
+    {
+        say (busy ? "Matching tempo and key..." : error.isNotEmpty() ? error : "Matched.");
+        refreshSelection();
+    };
     session.onEditSwapped = [this] { timeline.releaseEdit(); notes.releaseEdit(); };
     timeline.onSelectionChange = [this] { refreshSelection(); };
     timeline.onFilesDropped = [this] (const StringArray& f, double t) { importFiles (f, t, true); };
@@ -225,6 +272,7 @@ MainComponent::~MainComponent()
     splitter.cancel();
     decoder.removeAllJobs (true, 30000);
     session.onChange = nullptr;
+    session.onMatching = nullptr;
     session.onEditSwapped = nullptr;
     timeline.onSelectionChange = nullptr;
 }
@@ -361,6 +409,7 @@ void MainComponent::importFiles (const StringArray& files, double start, bool ad
         {
             String error;
             auto song = Session::importAudio (File (path), error);
+            if (song) SongInfo::get (song->wav);
             MessageManager::callAsync ([weak, song, error, path, start, addToTimeline]
             {
                 if (weak == nullptr)
@@ -368,13 +417,9 @@ void MainComponent::importFiles (const StringArray& files, double start, bool ad
                 if (! song)
                     return weak->say (error);
                 weak->listSong (File (path), *song);
-                if (addToTimeline)
-                {
-                    auto first = weak->session.getTracks().isEmpty();
-                    weak->session.addSong (*song, start);
-                    if (first) weak->timeline.zoomToFit();
-                }
                 weak->say ("Imported " + song->name + ".");
+                if (addToTimeline)
+                    weak->add (*song, {}, start);
                 weak->rebuildSongRows();
             });
         });
@@ -403,6 +448,7 @@ void MainComponent::loadSplitSongs()
 {
     decoder.addJob ([weak = WeakReference<MainComponent> (this)]
     {
+        Session::tidyLibrary();
         auto songs = StemSplitter::findSplitSongs();
         // Songs split before this folder existed get their readable copies now.
         for (auto& s : songs)
@@ -417,8 +463,142 @@ void MainComponent::loadSplitSongs()
             for (auto& s : songs)
                 weak->listSong (File(), s);
             weak->rebuildSongRows();
+            weak->listenTo (songs);
         });
     });
+}
+
+void MainComponent::listenTo (std::vector<Song> songs)
+{
+    std::erase_if (songs, [] (auto& s) { return SongInfo::load (s.wav).has_value(); });
+    if (! songs.empty())
+        decoder.addJob ([weak = WeakReference<MainComponent> (this), songs]
+        {
+            for (auto& s : songs)
+                SongInfo::get (s.wav);
+            MessageManager::callAsync ([weak] { if (weak != nullptr) { weak->rebuildSongRows(); weak->refreshSelection(); } });
+        });
+}
+
+void MainComponent::withInfo (const Song& s, std::function<void()> use)
+{
+    if (SongInfo::load (s.wav))
+        return use();
+    say ("Listening to " + s.name + "...");
+    decoder.addJob ([weak = WeakReference<MainComponent> (this), s, use]
+    {
+        SongInfo::get (s.wav);
+        MessageManager::callAsync ([weak, use] { if (weak != nullptr) { use(); weak->rebuildSongRows(); } });
+    });
+}
+
+void MainComponent::add (const Song& s, const Array<File>& parts, double start)
+{
+    withInfo (s, [this, s, parts, start]
+    {
+        const bool first = session.getTracks().isEmpty();
+        if (! matchNew.getToggleState())
+        {
+            if (parts.isEmpty()) session.addSong (s, start);
+            else                 session.addParts (s, parts, start);
+            if (first) timeline.zoomToFit();
+            return;
+        }
+        session.addMatched (s, parts, start, [this, s, first] (te::EditItemID id)
+        {
+            if (first) timeline.zoomToFit();
+            auto c = session.getClip (id);
+            if (c == nullptr)
+                return;
+            auto info = SongInfo::load (s.wav).value_or (SongInfo());
+            auto m = session.getMatch (*c);
+            String text;
+            if (info.bpm <= 0)          text = "No clear beat found in " + s.name + ", so it plays at its own speed.";
+            else if (! info.steady)     text = "The tempo of " + s.name + " changes along the way, so it plays at its own speed.";
+            else if (first)             text = s.name + " sets the project to " + SongInfo::bpmText (info.bpm) + " BPM" + (info.key >= 0 && info.keyIsClear ? ", " + info.describe().fromFirstOccurrenceOf (", ", false, false) : String()) + ".";
+            else                        text = s.name + " p" + describeMatch (*c).substring (1) + (std::abs (std::log (m.speed)) > 0.2 ? " That's a big change in speed, so it may sound rough." : "");
+            if (info.bpm > 0 && ! info.keyIsClear)
+                text << " Its key isn't clear, so that was left alone. Click the clip, then Correct, to set it.";
+            // Said last, after the general message that matching has finished.
+            MessageManager::callAsync ([weak = WeakReference<MainComponent> (this), text] { if (weak != nullptr) weak->say (text); });
+        });
+    });
+}
+
+te::WaveAudioClip* MainComponent::selectedAudio() const
+{
+    for (auto id : timeline.selection)
+        if (auto c = session.getAudioClip (id))
+            return c;
+    return nullptr;
+}
+
+String MainComponent::describeMatch (te::Clip& c) const
+{
+    auto m = session.getMatch (c);
+    StringArray s;
+    if (auto percent = (m.speed - 1.0) * 100.0; std::abs (percent) >= 0.05)
+        s.add ((std::abs (percent) < 9.95 ? String (std::abs (percent), 1) : String (roundToInt (std::abs (percent)))) + (percent > 0 ? "% faster" : "% slower"));
+    if (m.semitones != 0)
+        s.add (String (std::abs (m.semitones)) + (std::abs (m.semitones) == 1 ? " semitone " : " semitones ") + (m.semitones > 0 ? "up" : "down"));
+    return s.isEmpty() ? String ("Plays as recorded.") : "Plays " + s.joinIntoString (", ") + ".";
+}
+
+void MainComponent::showCorrections()
+{
+    auto c = selectedAudio();
+    if (c == nullptr)
+        return;
+    const auto wav = Session::songOf (Session::getOriginal (*c));
+    const auto info = SongInfo::load (wav).value_or (SongInfo());
+    const auto id = c->itemID;
+    auto fix = [this, wav, info] (std::function<void (SongInfo&)> change)
+    {
+        auto i = info;
+        change (i);
+        if (i.bpm > 0)
+            i.firstBar = std::fmod (i.firstBar, i.barLength());
+        session.correct (wav, i);
+        rebuildSongRows();
+    };
+    auto setTempo = [fix] (double bpm) { fix ([bpm] (SongInfo& i) { i.bpm = bpm; i.steady = true; }); };
+
+    PopupMenu m, keys;
+    if (info.bpm > 0)
+    {
+        m.addItem ("Tempo is double: " + SongInfo::bpmText (info.bpm * 2) + " BPM", info.bpm * 2 <= 400, false, [=] { setTempo (info.bpm * 2); });
+        m.addItem ("Tempo is half: " + SongInfo::bpmText (info.bpm / 2) + " BPM", info.bpm / 2 >= 20, false, [=] { setTempo (info.bpm / 2); });
+    }
+    m.addItem ("Type the tempo...", [this, info, setTempo]
+    {
+        auto* w = new AlertWindow ("Song tempo", "Beats per minute:", MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("bpm", info.bpm > 0 ? SongInfo::bpmText (info.bpm) : String());
+        w->getTextEditor ("bpm")->setInputRestrictions (7, "0123456789.");
+        w->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+        w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+        w->enterModalState (true, ModalCallbackFunction::create ([w, setTempo] (int r)
+        {
+            if (auto v = w->getTextEditorContents ("bpm").getDoubleValue(); r == 1 && v >= 20 && v <= 400)
+                setTempo (v);
+        }), true);
+    });
+    m.addItem ("A bar starts at the playhead", info.bpm > 0, false, [this, id, fix]
+    {
+        if (auto clip = session.getClip (id))
+        {
+            auto p = clip->getPosition();
+            auto inSong = (timeline.getPlayhead() - p.getStart().inSeconds() + p.getOffset().inSeconds()) * session.getMatch (*clip).speed;
+            fix ([inSong] (SongInfo& i) { i.firstBar = inSong - std::floor (inSong / i.barLength()) * i.barLength(); });
+        }
+    });
+    m.addSeparator();
+    for (int k = 0; k < 24; ++k)
+    {
+        if (k == 12) keys.addColumnBreak();
+        keys.addItem (SongInfo::keyName (k), true, k == info.key, [fix, k] { fix ([k] (SongInfo& i) { i.key = k; i.keyIsClear = true; }); });
+    }
+    m.addSubMenu ("The key is", keys);
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (correct));
 }
 
 void MainComponent::nudge (double beats)
@@ -429,14 +609,19 @@ void MainComponent::nudge (double beats)
 void MainComponent::refreshSongs()
 {
     bool added = false;
+    std::vector<Song> unheard;
     for (auto& s : session.getSongsInProject())
         if (std::none_of (entries.begin(), entries.end(), [&] (auto& e) { return e.song && e.song->wav == s.wav; }))
         {
             entries.push_back ({ File(), s, s.name });
             added = true;
+            unheard.push_back (s);
         }
     if (added)
+    {
         rebuildSongRows();
+        listenTo (unheard);
+    }
 }
 
 void MainComponent::scanImportFolder()
@@ -476,7 +661,7 @@ void MainComponent::scanImportFolder()
 void MainComponent::withSong (const Entry& entry, std::function<void (const Song&)> use)
 {
     if (entry.song)
-        return use (*entry.song);
+        return withInfo (*entry.song, [use, s = *entry.song] { use (s); });
 
     auto source = entry.source;
     say ("Importing " + entry.name + "...");
@@ -484,6 +669,7 @@ void MainComponent::withSong (const Entry& entry, std::function<void (const Song
     {
         String error;
         auto song = Session::importAudio (source, error);
+        if (song) SongInfo::get (song->wav);
         MessageManager::callAsync ([weak, song, error, source, use]
         {
             if (weak == nullptr)
@@ -518,9 +704,18 @@ void MainComponent::showPartsMenu (const Song& s, Component& button)
             continue;
         if (both)
             m.addSectionHeader (k == Kind::best ? "Best quality" : "With piano and guitar");
-        m.addItem ("All " + String (parts.size()) + " parts", [this, s, parts] { session.replaceWithParts (s, parts, timeline.getPlayhead()); });
+        m.addItem ("All " + String (parts.size()) + " parts", [this, s, parts]
+        {
+            // Takes the place of the whole song where the project uses it.
+            bool used = false;
+            for (auto t : session.getTracks())
+                for (auto c : t->getClips())
+                    used = used || Session::getOriginal (*c) == s.wav;
+            if (used) session.replaceWithParts (s, parts);
+            else      add (s, parts, timeline.getPlayhead());
+        });
         for (auto& p : parts)
-            m.addItem ("Only " + Session::partName (p).toLowerCase(), [this, s, p] { session.addParts (s, { p }, timeline.getPlayhead()); });
+            m.addItem ("Only " + Session::partName (p).toLowerCase(), [this, s, p] { add (s, { p }, timeline.getPlayhead()); });
         m.addItem ("Show the files", [this, s, k]
         {
             String error;
@@ -568,9 +763,10 @@ void MainComponent::rebuildSongRows()
             auto secs = e.song ? roundToInt (e.song->length) : 0;
             const bool hasParts = e.song && (! StemSplitter::findParts (*e.song, StemSplitter::Kind::best).isEmpty()
                                              || ! StemSplitter::findParts (*e.song, StemSplitter::Kind::withPianoAndGuitar).isEmpty());
-            auto* row = m.rows.add (new SongRow (e.name, e.song ? String (secs / 60) + ":" + String (secs % 60).paddedLeft ('0', 2) + (hasParts ? ", already split" : "")
+            auto heard = e.song ? SongInfo::load (e.song->wav).value_or (SongInfo()).describe() : String();
+            auto* row = m.rows.add (new SongRow (e.name, e.song ? String (secs / 60) + ":" + String (secs % 60).paddedLeft ('0', 2) + (heard.isEmpty() ? "" : ", " + heard)
                                                                 : String ("In your import folder")));
-            row->add.onClick = [&m, e] { m.withSong (e, [&m] (const Song& s) { m.session.addSong (s, m.timeline.getPlayhead()); }); };
+            row->add.onClick = [&m, e] { m.withSong (e, [&m] (const Song& s) { m.add (s, {}, m.timeline.getPlayhead()); }); };
             if (hasParts)
             {
                 row->splitButton.setButtonText ("Add parts");
@@ -600,17 +796,20 @@ bool MainComponent::isEditingNotes() const
     return timeline.selection.size() == 1 && session.getPattern (timeline.selection.front()) != nullptr;
 }
 
+int MainComponent::panelHeight() const
+{
+    return isEditingNotes() ? jmin (330, getHeight() * 45 / 100) : selectedAudio() != nullptr ? 192 : 132;
+}
+
 void MainComponent::refreshSelection()
 {
     const bool any = ! timeline.selection.empty();
     for (auto* c : std::initializer_list<Component*> { &cut, &repeat, &remove })
         c->setVisible (any);
 
-    te::WaveAudioClip* audioClip = nullptr;
-    for (auto id : timeline.selection)
-        if (audioClip == nullptr)
-            audioClip = session.getAudioClip (id);
-    for (auto* c : std::initializer_list<Component*> { &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel })
+    auto audioClip = selectedAudio();
+    for (auto* c : std::initializer_list<Component*> { &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel,
+                                                       &followTempo, &followKey, &pitch, &pitchLabel, &matchInfo, &correct })
         c->setVisible (audioClip != nullptr);
     if (audioClip != nullptr)
     {
@@ -619,12 +818,25 @@ void MainComponent::refreshSelection()
         fadeOut.setValue (audioClip->getFadeOut().inSeconds(), dontSendNotification);
     }
 
-    notes.show (isEditingNotes() ? timeline.selection.front() : te::EditItemID());
-    if (notes.isVisible() != isEditingNotes())
+    if (audioClip != nullptr)
     {
-        notes.setVisible (isEditingNotes());
-        resized(); // the panel is taller for notes
+        const auto original = Session::getOriginal (*audioClip);
+        const auto info = SongInfo::load (Session::songOf (original)).value_or (SongInfo());
+        const auto m = session.getMatch (*audioClip);
+        const bool drums = original.getFileName() == "drums.wav";
+        followTempo.setToggleState (m.followsTempo, dontSendNotification);
+        followTempo.setEnabled (info.bpm > 0);
+        followKey.setToggleState (m.followsKey, dontSendNotification);
+        followKey.setEnabled (info.key >= 0 && ! drums);
+        pitch.setValue (m.extraSemitones, dontSendNotification);
+        matchInfo.setText ((info.describe().isEmpty() ? String ("No beat or key found.") : "Song: " + info.describe() + ".") + " "
+                               + describeMatch (*audioClip), dontSendNotification);
     }
+
+    notes.show (isEditingNotes() ? timeline.selection.front() : te::EditItemID());
+    notes.setVisible (isEditingNotes());
+    if (panelArea.getHeight() != panelHeight())
+        resized(); // notes need the most room, and a plain hint the least
     repaint (panelArea);
 }
 
@@ -636,6 +848,11 @@ void MainComponent::timerCallback()
     position.setText (String ((int) (beats / 4) + 1) + "." + String ((int) std::fmod (beats, 4.0) + 1), dontSendNotification);
     undo.setEnabled (session.edit->getUndoManager().canUndo());
     redo.setEnabled (session.edit->getUndoManager().canRedo());
+    if (! key.isPopupActive())
+    {
+        if (session.getKey() >= 24) key.setText (SongInfo::keyName (session.getKey()), dontSendNotification); // major or minor isn't known
+        else                        key.setSelectedId (session.getKey() < 0 ? 1 : session.getKey() + 2, dontSendNotification);
+    }
     if (! tempo.hasKeyboardFocus (true))
         tempo.setText (String (session.getBpm()), false);
     if (t.isPlaying() && t.getPosition() >= te::TimePosition() + session.edit->getLength() + te::TimeDuration::fromSeconds (0.5))
@@ -686,9 +903,10 @@ void MainComponent::paint (Graphics& g)
 
     g.setColour (look::text);
     g.setFont (look::font (20.0f, true));
-    g.drawText ("Zeb00m", 16, 0, 90, 60, Justification::centredLeft);
+    if (getWidth() >= 1290)
+        g.drawText ("Zeb00m", 16, 0, 90, 60, Justification::centredLeft);
     g.setFont (look::font (15.5f, true));
-    g.drawText ("Songs", sidebarArea.getX() + 16, sidebarArea.getY() + 10, 150, 24, Justification::centredLeft);
+    g.drawText ("Songs", sidebarArea.getX() + 16, sidebarArea.getY() + 10, 80, 24, Justification::centredLeft);
 
     g.drawText ("Add something new", addTitleArea, Justification::centredLeft);
 
@@ -719,19 +937,24 @@ void MainComponent::resized()
     sidebarArea = r.removeFromLeft (248);
     if (youtubePanel.isVisible())
         youtubePanel.setBounds (r.removeFromRight (jlimit (340, 410, getWidth() * 3 / 10)));
-    panelArea = r.removeFromBottom (isEditingNotes() ? jmin (330, getHeight() * 45 / 100) : 132);
+    panelArea = r.removeFromBottom (panelHeight());
     timeline.setBounds (r);
 
     auto h = headerArea.reduced (12, 11);
-    h.removeFromLeft (100);
+    const bool narrow = getWidth() < 1290; // leaves out the name and the wider gaps
+    const int wide = narrow ? 8 : 20;
+    if (! narrow)
+        h.removeFromLeft (100);
     auto place = [&h] (Component& c, int w, int gap = 6) { c.setBounds (h.removeFromLeft (w)); h.removeFromLeft (gap); };
-    place (newButton, 52); place (open, 56); place (save, 56); place (exportButton, 100, 22);
-    place (rewind, 40); place (play, 84); place (position, 74, 14);
-    place (tempoLabel, 54, 2); place (tempo, 62, 22);
+    place (newButton, 52); place (open, 56); place (save, 56); place (exportButton, 100, wide);
+    place (rewind, 40); place (play, 84); place (position, narrow ? 60 : 74, narrow ? 2 : 8);
+    place (tempoLabel, 54, 0); place (tempo, 58, narrow ? 2 : 8);
+    place (keyLabel, 34, 0); place (key, 104, wide);
     place (undo, 58); place (redo, 58);
     auto right = [&h] (Component& c, int w) { c.setBounds (h.removeFromRight (w)); h.removeFromRight (6); };
     right (audio, 64); right (zoomFit, 42); right (zoomIn, 34); right (zoomOut, 34);
 
+    matchNew.setBounds (sidebarArea.getRight() - 160, sidebarArea.getY() + 9, 152, 26);
     auto s = sidebarArea.reduced (14, 0).withTrimmedTop (40);
     auto adders = s.removeFromBottom (98);
     addTitleArea = adders.removeFromTop (34);
@@ -756,6 +979,7 @@ void MainComponent::resized()
         tools.removeFromRight (6);
     }
     notes.setBounds (p);
+    auto second = p.withTrimmedTop (62).withHeight (60);
     auto w = p.getWidth() / 3;
     for (auto [l, sl] : { std::pair<Label*, Slider*> { &gainLabel, &gain }, { &fadeInLabel, &fadeIn }, { &fadeOutLabel, &fadeOut } })
     {
@@ -763,6 +987,14 @@ void MainComponent::resized()
         l->setBounds (a.removeFromTop (22));
         sl->setBounds (a.removeFromTop (30));
     }
+    auto pitchArea = second.removeFromLeft (w).withTrimmedRight (20);
+    pitchLabel.setBounds (pitchArea.removeFromTop (22));
+    pitch.setBounds (pitchArea.removeFromTop (30));
+    auto toggles = second.removeFromTop (28);
+    followTempo.setBounds (toggles.removeFromLeft (180));
+    followKey.setBounds (toggles.removeFromLeft (170));
+    correct.setBounds (toggles.removeFromLeft (92).reduced (0, 1));
+    matchInfo.setBounds (second.removeFromTop (26));
 
     bar.setVisible (working);
     cancel.setVisible (working);

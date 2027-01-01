@@ -47,6 +47,9 @@ private:
                      save { "Save" }, exportButton { "Export WAV" }, audio { "Audio" }, zoomIn { "+" }, zoomOut { "-" }, zoomFit { "Fit" };
     juce::Label position, tempoLabel { {}, "Tempo" };
     juce::TextEditor tempo;
+    juce::Label keyLabel { {}, "Key" };
+    juce::ComboBox key;
+    juce::ToggleButton matchNew { "Match new songs" };
 
     juce::Viewport songView;
     juce::Component songList;
@@ -55,8 +58,11 @@ private:
                      drumsButton { "Drum pattern" }, pianoButton { "Piano part" };
 
     juce::TextButton cut { "Cut at playhead" }, repeat { "Repeat" }, remove { "Delete" };
-    juce::Slider gain, fadeIn, fadeOut;
-    juce::Label gainLabel { {}, "Clip volume" }, fadeInLabel { {}, "Fade in" }, fadeOutLabel { {}, "Fade out" };
+    juce::Slider gain, fadeIn, fadeOut, pitch;
+    juce::ToggleButton followTempo { "Follow project tempo" }, followKey { "Follow project key" };
+    juce::Label matchInfo;
+    juce::TextButton correct { "Correct..." };
+    juce::Label gainLabel { {}, "Clip volume" }, fadeInLabel { {}, "Fade in" }, fadeOutLabel { {}, "Fade out" }, pitchLabel { {}, "Pitch" };
     juce::ProgressBar bar { progress };
     juce::TextButton cancel { "Cancel" };
     juce::TooltipWindow tooltips { this, 500 };
@@ -66,6 +72,7 @@ private:
     void togglePlay();
     void refreshSelection();
     bool isEditingNotes() const;
+    int panelHeight() const;
     void refreshSongs();
     void rebuildSongRows();
     void scanImportFolder();
@@ -73,6 +80,13 @@ private:
     void showSplitMenu (const Entry&, juce::Component& button);
     void showPartsMenu (const Song&, juce::Component& button);
     void withSong (const Entry&, std::function<void (const Song&)>);
+    /** Runs the action once the song's tempo and key are known. */
+    void withInfo (const Song&, std::function<void()>);
+    void add (const Song&, const juce::Array<juce::File>& parts, double startSeconds);
+    void listenTo (std::vector<Song>);
+    void showCorrections();
+    juce::String describeMatch (te::Clip&) const;
+    te::WaveAudioClip* selectedAudio() const;
     void listSong (const juce::File& source, const Song&);
     void loadSplitSongs();
     void nudge (double beats);

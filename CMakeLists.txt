@@ -26,6 +26,7 @@ target_sources(Zeb00m PRIVATE
     src/Main.cpp
     src/Instruments.cpp
     src/MainComponent.cpp
+    src/Matching.cpp
     src/NoteEditor.cpp
     src/SelfTest.cpp
     src/Session.cpp
@@ -49,6 +50,7 @@ target_link_libraries(Zeb00m PRIVATE
     tracktion::tracktion_graph
     juce::juce_audio_utils
     juce::juce_cryptography
+    juce::juce_dsp
     juce::juce_recommended_config_flags)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
