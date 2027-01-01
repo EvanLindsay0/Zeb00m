@@ -1,0 +1,73 @@
+#pragma once
+#include "StemSplitter.h"
+#include "Timeline.h"
+
+class MainComponent : public juce::Component, private juce::Timer
+{
+public:
+    explicit MainComponent (juce::PropertiesFile&);
+    ~MainComponent() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    void importFiles (const juce::StringArray&, double startSeconds, bool addToTimeline);
+    void openProject (const juce::File&);
+    /** Offers to save first when there are unsaved changes, then carries on unless cancelled. */
+    void saveIfNeededThen (std::function<void()>);
+    juce::String getTitle() const;
+    std::function<void()> onTitleChange;
+
+    Session session;
+    Timeline timeline { session };
+    StemSplitter splitter;
+
+private:
+    struct SongRow;
+    struct Entry { juce::File source; std::optional<Song> song; juce::String name; juce::int64 size = -1; bool settled = true; };
+
+    juce::PropertiesFile& settings;
+    std::vector<Entry> entries;
+    juce::ThreadPool decoder { 1 };
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::String status;
+    double progress = -1;
+    bool working = false;
+    int tick = 0;
+
+    juce::TextButton rewind { "|<" }, play { "Play" }, undo { "Undo" }, redo { "Redo" }, newButton { "New" }, open { "Open" },
+                     save { "Save" }, exportButton { "Export WAV" }, audio { "Audio" }, zoomIn { "+" }, zoomOut { "-" }, zoomFit { "Fit" };
+    juce::Label position, tempoLabel { {}, "Tempo" };
+    juce::TextEditor tempo;
+
+    juce::Viewport songView;
+    juce::Component songList;
+    juce::OwnedArray<SongRow> rows;
+    juce::TextButton importButton { "Import a song" }, folderButton { "Choose import folder" };
+
+    juce::TextButton moveLeft { "Move left" }, moveRight { "Move right" }, cut { "Cut at playhead" }, repeat { "Repeat" }, remove { "Delete" };
+    juce::Slider gain, fadeIn, fadeOut;
+    juce::Label gainLabel { {}, "Clip volume" }, fadeInLabel { {}, "Fade in" }, fadeOutLabel { {}, "Fade out" };
+    juce::ProgressBar bar { progress };
+    juce::TextButton cancel { "Cancel" };
+    juce::TooltipWindow tooltips { this, 500 };
+
+    void timerCallback() override;
+    void say (const juce::String&);
+    void togglePlay();
+    void refreshSelection();
+    void refreshSongs();
+    void rebuildSongRows();
+    void scanImportFolder();
+    void split (const Song&, StemSplitter::Kind);
+    void splitEntry (size_t index, juce::Component& button);
+    void withSong (size_t index, std::function<void (const Song&)>);
+    void saveProject (std::function<void()> then = {});
+    void chooseFile (const juce::String& title, const juce::File& start, const juce::String& pattern, int flags, std::function<void (const juce::File&)>);
+    void showAudioSettings();
+    void applyTempo();
+    juce::File startFolder() const;
+    juce::Rectangle<int> sidebarArea, panelArea, statusArea, headerArea;
+    JUCE_DECLARE_WEAK_REFERENCEABLE (MainComponent)
+};

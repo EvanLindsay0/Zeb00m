@@ -12,7 +12,7 @@ A lightweight Windows music editor for making mashups and adding new parts to ex
 ## Technical choices
 
 - **Audio engine:** Tracktion Engine (C++20, a JUCE module), under the GPL or a commercial licence. It has no interface of its own, so the interface is ours to build.
-- **Separation:** undecided until the step 1 listening test. Paid options are allowed. The app should treat the separation tool as replaceable.
+- **Separation:** Demucs, chosen after the step 1 listening test. Paid options are still allowed, so the app keeps the separation tool replaceable.
 
 ### Separation candidates (checked 2027-01-01)
 
