@@ -348,56 +348,37 @@ namespace
         auto real = youtube::search ("drums", "not-a-real-key");
         check (real.badKey, "YouTube itself turns down a made-up key. " + real.error);
 
-        // TEMPORARY: compares ways of telling YouTube who is asking.
-        const String look = "JSON.stringify({href: location.href, text: document.body.innerText.slice(0, 400), classes: document.querySelector('#movie_player')?.className,"
-                            " state: document.querySelector('#movie_player')?.getPlayerState?.(), status: document.querySelector('#movie_player')?.getPlayerResponse?.()?.playabilityStatus,"
-                            " media: document.querySelector('video')?.error?.message, ready: document.querySelector('video')?.readyState, at: document.querySelector('video')?.currentTime,"
-                            " h264: document.createElement('video').canPlayType('video/mp4; codecs=\"avc1.42E01E\"'), got: window.got})";
-        auto snap = [&] (const String& name)
-        {
-            ChildProcess ps;
-            auto file = out.getChildFile (name + ".png").getFullPathName();
-            ps.start (StringArray { "powershell", "-NoProfile", "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
-                " [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('" + file + "')" });
-            waitFor ([&] { return ! ps.isRunning(); }, 20);
-        };
-        auto report = [&] (const String& name, std::function<void (std::function<void (String)>)> askIt)
-        {
-            for (int n = 0; n < 2; ++n)
-            {
-                waitFor ([] { return false; }, 7);
-                String seen;
-                askIt ([&] (String v) { seen = v; });
-                waitFor ([&] { return seen.isNotEmpty(); }, 5);
-                std::cout << "  PROBE " << name << ": " << seen << std::endl;
-            }
-            snap (name);
-        };
         q.preview (q.getResults()[0]);
         check (q.isPreviewing(), "preview opens");
-        again.toFront (true);
-        report ("with-header", [&] (auto done) { q.askPlayer (look, done); });
-        q.stopPreview();
-        for (auto way : { String ("no-header"), String ("iframe") })
+        // Ask YouTube's player what it loaded, the way its own IFrame API does.
+        const String listen = R"((() => {
+            if (! window.seen) { window.seen = {}; addEventListener('message', e => { try { const d = JSON.parse(e.data); const v = d.info?.videoData; if (v) seen = { title: v.title, error: v.errorCode ?? '', state: d.info.playerState }; } catch {} }); }
+            document.querySelector('iframe')?.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+            return JSON.stringify(seen); })())";
+        String seen;
+        check (waitFor ([&]
         {
-            auto options = WebBrowserComponent::Options().withBackend (WebBrowserComponent::Options::Backend::webview2)
-                               .withWinWebView2Options (WebBrowserComponent::Options::WinWebView2().withUserDataFolder (out.getChildFile (way)))
-                               .withResourceProvider ([] (const String&) -> std::optional<WebBrowserComponent::Resource>
-            {
-                String html = R"(<!doctype html><meta name="referrer" content="strict-origin-when-cross-origin"><body style="margin:0"><script>window.got=[];addEventListener('message',e=>got.push(String(e.data).slice(0,300)))</script>
-<iframe id="f" width="480" height="270" allow="autoplay; encrypted-media" src="https://www.youtube.com/embed/M7lc1UVf-VE?autoplay=1&enablejsapi=1&origin=https://juce.backend"></iframe>
-<script>f.onload=()=>f.contentWindow.postMessage(JSON.stringify({event:'listening',id:1,channel:'widget'}),'*')</script>)";
-                auto* d = reinterpret_cast<const std::byte*> (html.toRawUTF8());
-                return WebBrowserComponent::Resource { std::vector<std::byte> (d, d + html.getNumBytesAsUTF8()), "text/html" };
-            });
-            WebBrowserComponent web (options);
-            web.setBounds (0, 0, 480, 300);
-            web.addToDesktop (0);
-            web.setVisible (true);
-            web.goToURL (way == "iframe" ? WebBrowserComponent::getResourceProviderRoot() : "https://www.youtube.com/embed/M7lc1UVf-VE?autoplay=1");
-            web.toFront (true);
-            report (way, [&] (auto done) { web.evaluateJavascript (look, [done] (WebBrowserComponent::EvaluationResult r) { done (r.getResult() != nullptr ? r.getResult()->toString() : String ("?")); }); });
+            q.askPlayer (listen, [&] (String v) { seen = v; });
+            waitFor ([] { return false; }, 1);
+            return JSON::parse (seen)["title"].toString().isNotEmpty();
+        }, 30), "YouTube's player loads the video");
+        waitFor ([] { return false; }, 5);
+        q.askPlayer (listen, [&] (String v) { seen = v; });
+        waitFor ([] { return false; }, 1);
+        std::cout << "  player says: " << seen << std::endl;
+        check (! JSON::parse (seen)["error"].toString().contains ("embedder"), "YouTube accepts the app's identity");
+        {
+            // TEMPORARY: a picture of the real screen, in the log.
+            ChildProcess ps;
+            again.toFront (true);
+            waitFor ([] { return false; }, 1);
+            ps.start (StringArray { "powershell", "-NoProfile", "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
+                " [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $m=New-Object System.IO.MemoryStream; $i.Save($m,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
+                " 'SHOT '+[Convert]::ToBase64String($m.ToArray())" });
+            auto shot = ps.readAllProcessOutput();
+            for (int n = 0; n < shot.length(); n += 4000)
+                std::cout << "  SHOT " << shot.substring (n, n + 4000).trim() << std::endl;
         }
         q.stopPreview();
         check (! q.isPreviewing(), "stop closes the player");

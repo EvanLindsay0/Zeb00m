@@ -4,8 +4,7 @@ using namespace juce;
 
 namespace
 {
-    // YouTube's player refuses to run in an app that doesn't say who it is.
-    const char* const appIdentity = "Referer: https://app.zeb00m/";
+    const char* const idCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
     String plainText (const String& s)
     {
@@ -85,7 +84,7 @@ youtube::Results youtube::search (const String& words, const String& key, const 
     for (auto& i : *items)
     {
         auto id = i["id"]["videoId"].toString();
-        if (id.isEmpty() || ! id.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"))
+        if (id.isEmpty() || ! id.containsOnly (idCharacters))
             continue;
         auto s = i["snippet"];
         r.videos.push_back ({ id, plainText (s["title"].toString()), plainText (s["channelTitle"].toString()), {}, s["thumbnails"]["medium"]["url"].toString() });
@@ -112,21 +111,30 @@ struct YouTubePanel::Player : WebBrowserComponent
     static Options options (const File& folder)
     {
         return Options().withBackend (Options::Backend::webview2)
-                        .withWinWebView2Options (Options::WinWebView2().withUserDataFolder (folder).withStatusBarDisabled().withBackgroundColour (Colours::black));
+                        .withWinWebView2Options (Options::WinWebView2().withUserDataFolder (folder).withStatusBarDisabled().withBackgroundColour (Colours::black))
+                        .withResourceProvider ([] (const String& path) { return pageFor (path.substring (1)); });
     }
     explicit Player (const File& folder) : WebBrowserComponent (options (folder)) {}
 
-    void show (const String& id)
+    void show (const String& id)    { goToURL (getResourceProviderRoot() + id); }
+
+    /** YouTube's player has to sit inside a page. Opened directly it fails with error 153, because it can't tell which app is asking. */
+    static std::optional<Resource> pageFor (const String& id)
     {
-        StringArray headers { appIdentity };
-        goToURL (pageFor (id), &headers);
+        if (! id.containsOnly (idCharacters))
+            return {};
+        auto html = String (R"(<!doctype html><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><title>YouTube</title>
+<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;background:#000;overflow:hidden}</style>
+<iframe title="YouTube video player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+ src="https://www.youtube.com/embed/VIDEO?autoplay=1&enablejsapi=1&origin=https://juce.backend&widget_referrer=https://app.zeb00m"></iframe>)").replace ("VIDEO", id);
+        auto* bytes = reinterpret_cast<const std::byte*> (html.toRawUTF8());
+        return Resource { { bytes, bytes + html.getNumBytesAsUTF8() }, "text/html" };
     }
-    static String pageFor (const String& id)    { return "https://www.youtube.com/embed/" + id + "?autoplay=1"; }
 
     // Only the player itself loads here. Everything else, like its "Watch on YouTube" link, opens in the normal browser.
     bool pageAboutToLoad (const String& url) override
     {
-        if (url.startsWith ("https://www.youtube.com/embed/") || url.startsWith ("about:") || url.startsWith ("data:"))
+        if (url.startsWith (getResourceProviderRoot()) || url.startsWith ("about:"))
             return true;
         newWindowAttemptingToLoad (url);
         return false;
