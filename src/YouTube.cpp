@@ -455,7 +455,7 @@ void YouTubePanel::resized()
 
     if (isPreviewing())
     {
-        player->setBounds (r.removeFromTop (r.getWidth() * 9 / 16));
+        player->setBounds (r.removeFromTop (jmax (200, r.getWidth() * 9 / 16)));
         auto under = r.removeFromTop (40).withTrimmedTop (6).withTrimmedBottom (6);
         stop.setBounds (under.removeFromRight (54));
         nowPlaying.setBounds (under);

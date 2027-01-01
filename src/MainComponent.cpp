@@ -39,10 +39,11 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
 {
     for (auto* c : std::initializer_list<Component*> { &timeline, &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut,
                                                        &zoomFit, &position, &tempoLabel, &tempo, &songView, &importButton, &folderButton, &moveLeft, &moveRight,
-                                                       &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel })
+                                                       &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel, &drumsButton, &pianoButton })
         addAndMakeVisible (c);
     addAndMakeVisible (youtubeButton);
     addChildComponent (youtubePanel);
+    addChildComponent (notes);
     addChildComponent (bar);
     addChildComponent (cancel);
     songView.setViewedComponent (&songList, false);
@@ -50,7 +51,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
 
     // Buttons must not swallow the space bar, which always plays and pauses.
     for (auto* b : { &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut, &zoomFit,
-                     &importButton, &folderButton, &youtubeButton, &moveLeft, &moveRight, &cut, &repeat, &remove, &cancel })
+                     &importButton, &folderButton, &youtubeButton, &moveLeft, &moveRight, &cut, &repeat, &remove, &cancel, &drumsButton, &pianoButton })
         b->setWantsKeyboardFocus (false);
     setWantsKeyboardFocus (true);
 
@@ -147,6 +148,12 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     youtubePanel.onClose = [this] { showYouTube (false); };
     youtubePanel.onPreview = [this] { if (session.edit->getTransport().isPlaying()) togglePlay(); };
 
+    drumsButton.setTooltip ("Add a drum track at the playhead");
+    pianoButton.setTooltip ("Add a piano track at the playhead");
+    drumsButton.onClick = [this] { addInstrument (Instrument::drums); };
+    pianoButton.onClick = [this] { addInstrument (Instrument::piano); };
+    notes.onEdit = [this] { timeline.repaint(); };
+
     auto beat = [this] (int n) { session.moveClips (timeline.selection, n * session.getBeatLength(), 0); };
     moveLeft.onClick = [beat] { beat (-1); };
     moveRight.onClick = [beat] { beat (1); };
@@ -200,7 +207,7 @@ MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p
     };
 
     session.onChange = [this] { timeline.rebuild(); refreshSongs(); if (onTitleChange) onTitleChange(); };
-    session.onEditSwapped = [this] { timeline.releaseEdit(); };
+    session.onEditSwapped = [this] { timeline.releaseEdit(); notes.releaseEdit(); };
     timeline.onSelectionChange = [this] { refreshSelection(); };
     timeline.onFilesDropped = [this] (const StringArray& f, double t) { importFiles (f, t, true); };
 
@@ -303,6 +310,22 @@ void MainComponent::saveProject (std::function<void()> then)
         return write (session.projectFile);
     chooseFile ("Save the project", startFolder().getChildFile ("My mashup.zeb"), "*.zeb",
                 FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, write);
+}
+
+void MainComponent::addInstrument (Instrument instrument)
+{
+    const bool first = session.getTracks().isEmpty();
+    auto id = session.addInstrument (instrument, timeline.barBefore (timeline.getPlayhead()));
+    if (! id.isValid())
+        return say ("Couldn't add a track.");
+    if (first)
+    {
+        timeline.zoomToFit();
+        timeline.zoomBy (0.5, 0); // leaves room to make it longer
+    }
+    timeline.select ({ id });
+    say ("Added at bar " + String (roundToInt (session.getClip (id)->getPosition().getStart().inSeconds() / session.getBeatLength() / 4.0) + 1)
+         + ". Drag the clip's right edge to repeat the pattern for longer.");
 }
 
 void MainComponent::saveIfNeededThen (std::function<void()> next)
@@ -482,18 +505,36 @@ void MainComponent::rebuildSongRows()
 }
 
 //==============================================================================
+bool MainComponent::isEditingNotes() const
+{
+    return timeline.selection.size() == 1 && session.getPattern (timeline.selection.front()) != nullptr;
+}
+
 void MainComponent::refreshSelection()
 {
     const bool any = ! timeline.selection.empty();
-    for (auto* c : std::initializer_list<Component*> { &moveLeft, &moveRight, &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel })
+    for (auto* c : std::initializer_list<Component*> { &moveLeft, &moveRight, &cut, &repeat, &remove })
         c->setVisible (any);
-    if (any)
-        if (auto c = session.getClip (timeline.selection.front()))
-        {
-            gain.setValue (c->getGainDB(), dontSendNotification);
-            fadeIn.setValue (c->getFadeIn().inSeconds(), dontSendNotification);
-            fadeOut.setValue (c->getFadeOut().inSeconds(), dontSendNotification);
-        }
+
+    te::WaveAudioClip* audioClip = nullptr;
+    for (auto id : timeline.selection)
+        if (audioClip == nullptr)
+            audioClip = session.getAudioClip (id);
+    for (auto* c : std::initializer_list<Component*> { &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel })
+        c->setVisible (audioClip != nullptr);
+    if (audioClip != nullptr)
+    {
+        gain.setValue (audioClip->getGainDB(), dontSendNotification);
+        fadeIn.setValue (audioClip->getFadeIn().inSeconds(), dontSendNotification);
+        fadeOut.setValue (audioClip->getFadeOut().inSeconds(), dontSendNotification);
+    }
+
+    notes.show (isEditingNotes() ? timeline.selection.front() : te::EditItemID());
+    if (notes.isVisible() != isEditingNotes())
+    {
+        notes.setVisible (isEditingNotes());
+        resized(); // the panel is taller for notes
+    }
     repaint (panelArea);
 }
 
@@ -520,7 +561,7 @@ bool MainComponent::keyPressed (const KeyPress& k)
     auto is = [&] (int code) { return pressed == code; };
     if (k == KeyPress::spaceKey)                                     { togglePlay(); return true; }
     if (is (KeyPress::homeKey))                                      { rewind.triggerClick(); return true; }
-    if (is (KeyPress::deleteKey) || is (KeyPress::backspaceKey))     { if (! timeline.selection.empty()) remove.triggerClick(); return true; }
+    if (is (KeyPress::deleteKey) || is (KeyPress::backspaceKey))     { if (! notes.deleteSelectedNotes() && ! timeline.selection.empty()) remove.triggerClick(); return true; }
     if (is (KeyPress::escapeKey))                                    { timeline.select ({}); return true; }
     if (ctrl && is ('Z'))    { k.getModifiers().isShiftDown() ? session.redo() : session.undo(); return true; }
     if (ctrl && is ('Y'))    { session.redo(); return true; }
@@ -552,6 +593,8 @@ void MainComponent::paint (Graphics& g)
     g.setFont (look::font (15.5f, true));
     g.drawText ("Songs", sidebarArea.getX() + 16, sidebarArea.getY() + 10, 150, 24, Justification::centredLeft);
 
+    g.drawText ("Add something new", addTitleArea, Justification::centredLeft);
+
     auto title = panelArea.reduced (16, 0).removeFromTop (56);
     if (timeline.selection.empty())
     {
@@ -563,7 +606,7 @@ void MainComponent::paint (Graphics& g)
     {
         g.setFont (look::font (16.0f, true));
         g.drawText (timeline.selection.size() == 1 ? c->getName() : String ((int) timeline.selection.size()) + " clips selected",
-                    title.withWidth (jmax (60, title.getWidth() - 520)), Justification::centredLeft, true);
+                    title.withWidth (jmax (0, title.getWidth() - 520)), Justification::centredLeft, true);
     }
 
     g.setColour (look::text);
@@ -578,8 +621,8 @@ void MainComponent::resized()
     statusArea = r.removeFromBottom (34);
     sidebarArea = r.removeFromLeft (248);
     if (youtubePanel.isVisible())
-        youtubePanel.setBounds (r.removeFromRight (410));
-    panelArea = r.removeFromBottom (132);
+        youtubePanel.setBounds (r.removeFromRight (jlimit (340, 410, getWidth() * 3 / 10)));
+    panelArea = r.removeFromBottom (isEditingNotes() ? jmin (330, getHeight() * 45 / 100) : 132);
     timeline.setBounds (r);
 
     auto h = headerArea.reduced (12, 11);
@@ -593,6 +636,10 @@ void MainComponent::resized()
     right (audio, 64); right (zoomFit, 42); right (zoomIn, 34); right (zoomOut, 34);
 
     auto s = sidebarArea.reduced (14, 0).withTrimmedTop (40);
+    auto adders = s.removeFromBottom (98);
+    addTitleArea = adders.removeFromTop (34);
+    drumsButton.setBounds (adders.removeFromTop (38).removeFromLeft (adders.getWidth() / 2 - 4));
+    pianoButton.setBounds (drumsButton.getBounds().withX (drumsButton.getRight() + 8));
     auto buttons = s.removeFromBottom (138);
     importButton.setBounds (buttons.removeFromTop (38));
     buttons.removeFromTop (8);
@@ -611,6 +658,7 @@ void MainComponent::resized()
         c->setBounds (tools.removeFromRight (w));
         tools.removeFromRight (6);
     }
+    notes.setBounds (p);
     auto w = p.getWidth() / 3;
     for (auto [l, sl] : { std::pair<Label*, Slider*> { &gainLabel, &gain }, { &fadeInLabel, &fadeIn }, { &fadeOutLabel, &fadeOut } })
     {

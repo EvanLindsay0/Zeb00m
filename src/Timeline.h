@@ -21,6 +21,7 @@ public:
     void zoomBy (double factor, int anchorX);
     void zoomToFit();
     double getPlayhead() const;
+    double barBefore (double seconds) const;
 
     void resized() override;
     void paint (juce::Graphics&) override;
