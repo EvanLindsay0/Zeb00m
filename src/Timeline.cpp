@@ -473,8 +473,19 @@ void Timeline::filesDropped (const StringArray& files, int x, int)
 {
     dropping = false;
     repaint();
-    auto time = headers.isEmpty() ? 0.0 : jmax (0.0, (x - headerWidth + view.getViewPositionX()) / pixelsPerSecond);
-    if (onFilesDropped) onFilesDropped (files, snap (time, true));
+    if (onFilesDropped) onFilesDropped (files, dropTime (x));
+}
+
+void Timeline::itemDropped (const SourceDetails& d)
+{
+    dropping = false;
+    repaint();
+    if (onLibraryDropped) onLibraryDropped (dropTime (d.localPosition.x));
+}
+
+double Timeline::dropTime (int x) const
+{
+    return snap (headers.isEmpty() ? 0.0 : jmax (0.0, (x - headerWidth + view.getViewPositionX()) / pixelsPerSecond), true);
 }
 
 double Timeline::getPlayhead() const    { return session.edit->getTransport().getPosition().inSeconds(); }

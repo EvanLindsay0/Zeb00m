@@ -8,7 +8,10 @@ To update, close Zeb00m and run the new installer. To remove it, use Windows Set
 - Match new songs: the first song you add sets the project's tempo and key. Songs you add after that are sped up or slowed down, and moved up or down a little, so they fit together with their beats lined up. Drum patterns follow the same tempo.
 - Click a clip to see what was changed, turn matching off for it, or move its pitch. If the app heard the tempo, beat or key wrong, click Correct. Changing Tempo or Key at the top changes every song that follows it.
 - Songs played by people without a click track can drift in tempo. Those are left at their own speed.
-- Choose import folder: songs you put in that folder show up in the list.
+- Choose import folder: every song in that folder and its subfolders shows up in the list, as a tree you can open and close.
+- Click a song to pick it, then Add or Split into parts. You can also double-click it, or drag it onto the tracks. Ctrl-click or Shift-click picks several.
+- Organize the list by dragging songs or folders onto another folder. New folder makes one, and right-clicking gives you Move to, Rename and more. This moves the real files and folders on your PC. Nothing is ever replaced, and only empty folders can be deleted.
+- Projects keep working when you move or rename the songs they use.
 - Search YouTube: find a song and play it inside the app. Needs a free Google key, and the app shows you how to get one.
 - Split into parts: the first time takes a few extra minutes and needs the internet and about 1 GB of disk space.
 - The parts of every song you split are saved in Documents\Zeb00m\Separated songs. The song stays in the list in every project: click Add parts to use them again without waiting.

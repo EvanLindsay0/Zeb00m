@@ -3,7 +3,7 @@
 #include "Session.h"
 
 /** Bars along the top, track controls down the left, clips in the middle. */
-class Timeline : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+class Timeline : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget, private juce::Timer
 {
 public:
     explicit Timeline (Session&);
@@ -11,6 +11,7 @@ public:
 
     std::function<void()> onSelectionChange;
     std::function<void (const juce::StringArray&, double seconds)> onFilesDropped;
+    std::function<void (double seconds)> onLibraryDropped; // the songs selected in the library
 
     std::vector<te::EditItemID> selection;
     void select (std::vector<te::EditItemID>);
@@ -30,10 +31,15 @@ public:
     void fileDragEnter (const juce::StringArray&, int, int) override    { dropping = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override               { dropping = false; repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
+    bool isInterestedInDragSource (const SourceDetails& d) override     { return d.description == juce::var ("library"); }
+    void itemDragEnter (const SourceDetails&) override                  { dropping = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override                   { dropping = false; repaint(); }
+    void itemDropped (const SourceDetails&) override;
 
     static constexpr int headerWidth = 216, rulerHeight = 30, trackHeight = 72;
 
 private:
+    double dropTime (int x) const;
     struct Lanes; struct Ruler; struct Header; struct Playhead;
     struct View : juce::Viewport
     {

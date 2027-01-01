@@ -156,6 +156,11 @@ std::optional<Song> Session::findImported (const File& source)
     return {};
 }
 
+void Session::rememberPlace (const File& source, const Song& song)
+{
+    placeNote (source).replaceWithText (song.wav.getParentDirectory().getFileName());
+}
+
 std::optional<Song> Session::importAudio (const File& source, String& error)
 {
     if (auto known = findImported (source))

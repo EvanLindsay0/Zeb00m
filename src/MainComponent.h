@@ -1,10 +1,11 @@
 #pragma once
+#include "Library.h"
 #include "NoteEditor.h"
 #include "StemSplitter.h"
 #include "Timeline.h"
 #include "YouTube.h"
 
-class MainComponent : public juce::Component, private juce::Timer
+class MainComponent : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
     explicit MainComponent (juce::PropertiesFile&);
@@ -29,9 +30,25 @@ public:
     NoteEditor notes { session };
     void addInstrument (Instrument);
 
+    // The library. These change the real folders on disk. Each returns what went wrong, or nothing.
+    LibraryView library;
+    juce::String createFolder (const juce::File& parent, const juce::String& name);
+    juce::String renameFolder (const juce::File&, const juce::String& name);
+    juce::String deleteEmptyFolder (const juce::File&);
+    juce::String moveToFolder (const juce::StringArray& songs, const juce::Array<juce::File>& folders, const juce::File& target);
+    void addFromLibrary (const juce::StringArray& songs, double startSeconds);
+
 private:
-    struct SongRow;
-    struct Entry { juce::File source; std::optional<Song> song; juce::String name; juce::int64 size = -1; bool settled = true; };
+    /** A song in the list: a file in the import folder, or one from somewhere else that has been decoded. */
+    struct Entry
+    {
+        juce::File source;
+        std::optional<Song> song;
+        juce::String name;
+        juce::int64 size = -1, modified = -1;
+        bool settled = true, inFolder = false;
+        juce::String id() const     { return inFolder ? source.getFullPathName() : song ? song->wav.getFullPathName() : juce::String(); }
+    };
 
     juce::PropertiesFile& settings;
     std::vector<Entry> entries;
@@ -51,10 +68,8 @@ private:
     juce::ComboBox key;
     juce::ToggleButton matchNew { "Match new songs" };
 
-    juce::Viewport songView;
-    juce::Component songList;
-    juce::OwnedArray<SongRow> rows;
-    juce::TextButton importButton { "Import a song" }, folderButton { "Choose import folder" }, youtubeButton { "Search YouTube" },
+    juce::TextButton addButton { "Add" }, splitButton { "Split into parts" };
+    juce::TextButton importButton { "Import a song" }, folderButton { "Choose import folder" }, newFolderButton { "New folder" }, youtubeButton { "Search YouTube" },
                      drumsButton { "Drum pattern" }, pianoButton { "Piano part" };
 
     juce::TextButton cut { "Cut at playhead" }, repeat { "Repeat" }, remove { "Delete" };
@@ -74,8 +89,17 @@ private:
     bool isEditingNotes() const;
     int panelHeight() const;
     void refreshSongs();
-    void rebuildSongRows();
+    void rebuildLibrary();
+    void refreshLibraryButtons();
     void scanImportFolder();
+    void showFolder (const juce::File& root, FolderContents);
+    void folderChanged (const juce::File& from, const juce::File& to);
+    const Entry* findEntry (const juce::String& id) const;
+    static bool isSplit (const Song&);
+    void showLibraryMenu();
+    void askForName (const juce::String& title, const juce::String& name, const juce::String& button, std::function<void (const juce::String&)>);
+    void askForNewFolder (const juce::File& parent, std::function<void (const juce::File&)> then = {});
+    void moveSelection (const juce::File& target);
     void split (const Song&, StemSplitter::Kind);
     void showSplitMenu (const Entry&, juce::Component& button);
     void showPartsMenu (const Song&, juce::Component& button);
@@ -88,6 +112,13 @@ private:
     juce::String describeMatch (te::Clip&) const;
     te::WaveAudioClip* selectedAudio() const;
     void listSong (const juce::File& source, const Song&);
+    juce::File libraryRoot;
+    std::vector<juce::File> folders;    // everything below the import folder
+    bool rootFound = false, scanning = false, libraryStale = false;
+    int folderVersion = 0;              // goes up when the app itself changes a folder, so an older scan is ignored
+    juce::uint32 nextScan = 0;
+    std::atomic<bool> closing { false };
+    juce::ThreadPool scanner { 1 };
     void loadSplitSongs();
     void nudge (double beats);
     void saveProject (std::function<void()> then = {});
