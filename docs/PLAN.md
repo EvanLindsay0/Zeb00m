@@ -5,8 +5,7 @@ A lightweight Windows music editor for making mashups and adding new parts to ex
 1. **Test separation and agree on the layout.** Compare separation tools on real songs, and review a clickable mockup of the main screen.
 2. **Build the mashup editor.** Import songs, split them into tracks, then cut, move, loop and layer parts. Match tempo and key, save projects, export WAV and MP3.
    - **Search and preview:** find YouTube songs and play them inside the editor, in YouTube's own player. No downloading or conversion, because YouTube's terms don't allow it.
-   - **Automatic import:** choose a folder, and new audio files saved there appear in the editor, ready to separate.
-   - **Free music search:** search libraries that allow downloads and remixing, and add songs in one click. Show each song's licence.
+   - **Automatic import:** choose a folder, and audio files added there appear in the editor, ready to separate.
 3. **Add new parts.** Drum pattern grid, piano roll with built-in sounds, microphone recording.
 4. **Polish from real use.** Fix what slows editing down and package an installer. Audio interface support follows later.
 
