@@ -137,6 +137,21 @@ int runSelfTest (const StringArray& args)
         check (s.getTracks()[0]->getClips().size() == 2 && s.getTracks()[1]->getClips().size() == 1, "move to another track");
         s.undo();
 
+        if (s.engine.getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr)
+        {
+            std::cout << "Play" << std::endl;
+            auto& t = s.edit->getTransport();
+            t.setPosition (te::TimePosition::fromSeconds (5.0));
+            app.keyPressed (KeyPress (KeyPress::spaceKey));
+            // A test sound card can run much faster than real time, so only look for movement.
+            check (waitFor ([&] { return t.getPosition().inSeconds() > 5.2; }, 10), "space plays");
+            if (t.isPlaying())
+                app.keyPressed (KeyPress (KeyPress::spaceKey));
+            check (! t.isPlaying(), "space pauses");
+        }
+        else
+            std::cout << "Play: skipped, this machine has no speakers" << std::endl;
+
         std::cout << "Save and reopen" << std::endl;
         auto project = out.getChildFile ("elsewhere").getChildFile ("test.zeb");
         project.getParentDirectory().createDirectory();
@@ -187,6 +202,8 @@ int runSelfTest (const StringArray& args)
             auto progress = app.splitter.onProgress;
             app.splitter.onProgress = [&] (const String& t, double p) { highest = jmax (highest, p); progress (t, p); };
             app.splitter.onFinished = [&] (Song a, Array<File> p, String e) { finished (a, p, e); splitError = e; done = true; };
+            for (auto& old : StemSplitter::findParts (*song, kind))
+                old.deleteFile(); // left by an earlier run
             auto began = Time::getMillisecondCounterHiRes();
             check (app.splitter.start (*song, kind), "start");
             const bool separated = waitFor ([&] { return done; }, 2400);

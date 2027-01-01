@@ -500,7 +500,8 @@ void MainComponent::timerCallback()
 bool MainComponent::keyPressed (const KeyPress& k)
 {
     auto ctrl = k.getModifiers().isCommandDown();
-    auto is = [&] (int code) { return k.getKeyCode() == code; };
+    auto pressed = k.getKeyCode() >= 'a' && k.getKeyCode() <= 'z' ? k.getKeyCode() - 'a' + 'A' : k.getKeyCode(); // letters come in either case
+    auto is = [&] (int code) { return pressed == code; };
     if (k == KeyPress::spaceKey)                                     { togglePlay(); return true; }
     if (is (KeyPress::homeKey))                                      { rewind.triggerClick(); return true; }
     if (is (KeyPress::deleteKey) || is (KeyPress::backspaceKey))     { if (! timeline.selection.empty()) remove.triggerClick(); return true; }

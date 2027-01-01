@@ -207,10 +207,11 @@ void StemSplitter::run()
         double last = 0;
         report ("Splitting " + song.name, -1);
 
-        // Separation bars read "34%|###   | 70/204 [00:56<01:47, 1.25seconds/s]". Model downloads also print bars, in MB.
+        // Separation bars read "34%|###   | 70/204 [00:56<01:47, 1.25seconds/s]", or
+        // "1.06s/seconds" on a slow computer. Model downloads also print bars, in MB.
         auto onLine = [&] (const String& l)
         {
-            if (! l.contains ("seconds/s"))
+            if (! l.contains ("seconds"))
                 return;
             auto p = l.upToFirstOccurrenceOf ("%", false, false).trim().getDoubleValue() / 100.0;
             if (p < last - 0.5)

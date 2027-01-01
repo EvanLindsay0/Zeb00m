@@ -48,18 +48,15 @@ struct Timeline::Header : Component
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
         g.setColour (look::text);
         g.setFont (look::font (13.5f, true));
-        g.drawText (track->getName(), 12, 7, getWidth() - 134, 26, Justification::centredLeft, true);
+        g.drawText (track->getName(), 12, 6, getWidth() - 46, 24, Justification::centredLeft, true);
     }
 
     void resized() override
     {
-        auto top = getLocalBounds().reduced (10, 7).removeFromTop (26);
-        remove.setBounds (top.removeFromRight (22));
-        top.removeFromRight (4);
-        solo.setBounds (top.removeFromRight (42));
-        top.removeFromRight (4);
-        mute.setBounds (top.removeFromRight (42));
-        volume.setBounds (6, 38, getWidth() - 12, 26);
+        remove.setBounds (getWidth() - 32, 7, 22, 22);
+        mute.setBounds (10, 36, 44, 26);
+        solo.setBounds (58, 36, 44, 26);
+        volume.setBounds (106, 36, getWidth() - 112, 26);
     }
 
     Timeline& owner;
@@ -196,7 +193,7 @@ struct Timeline::Lanes : Component
             g.setColour (look::ground.withAlpha (quiet ? 0.5f : 0.78f));
             owner.waveFor (c.getSourceFileReference().getFile())
                 .drawChannel (g, shown, { te::TimePosition::fromSeconds (from), te::TimePosition::fromSeconds (from + shown.getWidth() / owner.pixelsPerSecond) },
-                              0, Decibels::decibelsToGain (c.getGainDB()));
+                              0, 1.5f * Decibels::decibelsToGain (c.getGainDB())); // a little taller, so quiet parts can be read
         }
 
         // The name stays visible while any of the clip is.
