@@ -367,19 +367,6 @@ namespace
         waitFor ([] { return false; }, 1);
         std::cout << "  player says: " << seen << std::endl;
         check (! JSON::parse (seen)["error"].toString().contains ("embedder"), "YouTube accepts the app's identity");
-        {
-            // TEMPORARY: a picture of the real screen, in the log.
-            ChildProcess ps;
-            again.toFront (true);
-            waitFor ([] { return false; }, 1);
-            ps.start (StringArray { "powershell", "-NoProfile", "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"
-                " [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $m=New-Object System.IO.MemoryStream; $i.Save($m,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
-                " 'SHOT '+[Convert]::ToBase64String($m.ToArray())" });
-            auto shot = ps.readAllProcessOutput();
-            for (int n = 0; n < shot.length(); n += 4000)
-                std::cout << "  SHOT " << shot.substring (n, n + 4000).trim() << std::endl;
-        }
         q.stopPreview();
         check (! q.isPreviewing(), "stop closes the player");
        #endif
