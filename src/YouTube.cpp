@@ -194,7 +194,7 @@ YouTubePanel::YouTubePanel (PropertiesFile& p)
 {
     for (auto* c : std::initializer_list<Component*> { &close, &changeKey, &go, &words, &message, &view, &terms, &googlePrivacy, &privacy })
         addAndMakeVisible (c);
-    for (auto* c : std::initializer_list<Component*> { &stop, &nowPlaying, &steps, &enableApi, &makeKey, &key, &saveKey })
+    for (auto* c : std::initializer_list<Component*> { &stop, &nowPlaying, &steps, &enableApi, &enableHelp, &makeKey, &makeHelp, &pasteHelp, &key, &saveKey })
         addChildComponent (c);
     for (auto* b : std::initializer_list<Button*> { &close, &changeKey, &go, &stop, &enableApi, &makeKey, &saveKey, &terms, &googlePrivacy, &privacy })
         b->setWantsKeyboardFocus (false);
@@ -203,7 +203,7 @@ YouTubePanel::YouTubePanel (PropertiesFile& p)
         l->setFont (look::font (11.5f), false);
         l->setColour (HyperlinkButton::textColourId, look::quiet);
     }
-    for (auto* l : { &message, &steps })
+    for (auto* l : { &message, &steps, &enableHelp, &makeHelp, &pasteHelp })
     {
         l->setFont (look::font (13.5f));
         l->setColour (Label::textColourId, look::quiet);
@@ -216,15 +216,22 @@ YouTubePanel::YouTubePanel (PropertiesFile& p)
     look::makePrimary (saveKey);
 
     for (auto* e : { &words, &key })
+    {
         e->setFont (look::font (15.0f));
+        e->setJustification (Justification::centredLeft);
+    }
     words.setTitle ("Search YouTube");
     words.setTextToShowWhenEmpty ("Song or artist", look::quiet);
     key.setTitle ("Google API key");
-    key.setTextToShowWhenEmpty ("3. Paste the key here", look::quiet);
     key.setPasswordCharacter ((juce_wchar) 0x2022);
     steps.setText ("Searching YouTube needs a free key from your Google account. You only do this once.\n\n"
                    "The key stays in Zeb00m's settings on this PC. By saving it you agree to the YouTube Terms of Service, and to the two privacy policies linked below.",
                    dontSendNotification);
+
+    enableHelp.setText ("Sign in, make a project if Google asks for one, then click Enable.", dontSendNotification);
+    makeHelp.setText ("Click Create credentials, then API key. Where it asks which APIs to allow, pick YouTube Data API v3. Copy the key it shows.", dontSendNotification);
+    pasteHelp.setText ("3. Paste the key here", dontSendNotification);
+    pasteHelp.setColour (Label::textColourId, look::text);
 
     view.setViewedComponent (&list, false);
     view.setScrollBarsShown (true, false);
@@ -276,7 +283,7 @@ void YouTubePanel::showSetup (bool on)
     if (on)
         stopPreview();
     settingUp = on;
-    for (auto* c : std::initializer_list<Component*> { &steps, &enableApi, &makeKey, &key, &saveKey })
+    for (auto* c : std::initializer_list<Component*> { &steps, &enableApi, &enableHelp, &makeKey, &makeHelp, &pasteHelp, &key, &saveKey })
         c->setVisible (on);
     for (auto* c : std::initializer_list<Component*> { &words, &go, &view })
         c->setVisible (! on);
@@ -433,13 +440,10 @@ void YouTubePanel::resized()
 
     if (settingUp)
     {
-        steps.setBounds (r.removeFromTop (136));
-        for (auto* c : std::initializer_list<Component*> { &enableApi, &makeKey, &key, &saveKey })
-        {
-            c->setBounds (r.removeFromTop (36));
-            r.removeFromTop (8);
-        }
-        message.setBounds (r.removeFromTop (80));
+        for (auto [c, h] : { std::pair<Component*, int> { &steps, 104 }, { &enableApi, 36 }, { &enableHelp, 46 }, { &makeKey, 36 }, { &makeHelp, 62 },
+                             { &pasteHelp, 26 }, { &key, 36 }, { &saveKey, 44 }, { &message, 80 } })
+            c->setBounds (r.removeFromTop (h));
+        saveKey.setBounds (saveKey.getBounds().withTrimmedTop (8));
         return;
     }
 
@@ -457,7 +461,7 @@ void YouTubePanel::resized()
         nowPlaying.setBounds (under);
     }
 
-    message.setBounds (r.removeFromTop (44));
+    message.setBounds (r.removeFromTop (results.empty() ? 80 : 44));
     view.setBounds (r);
     auto w = view.getWidth() - view.getScrollBarThickness();
     list.setSize (w, jmax (1, rows.size() * 90));

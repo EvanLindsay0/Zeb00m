@@ -56,7 +56,7 @@ private:
     juce::OwnedArray<Row> rows;
     std::unique_ptr<Player> player;
 
-    juce::Label steps;
+    juce::Label steps, enableHelp, makeHelp, pasteHelp;
     juce::TextButton enableApi { "1. Turn on YouTube search" }, makeKey { "2. Create the key" }, saveKey { "Save key" };
     juce::TextEditor key;
     juce::HyperlinkButton terms, googlePrivacy, privacy;
