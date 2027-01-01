@@ -35,12 +35,14 @@ struct MainComponent::SongRow : Component
 };
 
 //==============================================================================
-MainComponent::MainComponent (PropertiesFile& p) : settings (p)
+MainComponent::MainComponent (PropertiesFile& p) : youtubePanel (p), settings (p)
 {
     for (auto* c : std::initializer_list<Component*> { &timeline, &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut,
                                                        &zoomFit, &position, &tempoLabel, &tempo, &songView, &importButton, &folderButton, &moveLeft, &moveRight,
                                                        &cut, &repeat, &remove, &gain, &fadeIn, &fadeOut, &gainLabel, &fadeInLabel, &fadeOutLabel })
         addAndMakeVisible (c);
+    addAndMakeVisible (youtubeButton);
+    addChildComponent (youtubePanel);
     addChildComponent (bar);
     addChildComponent (cancel);
     songView.setViewedComponent (&songList, false);
@@ -48,7 +50,7 @@ MainComponent::MainComponent (PropertiesFile& p) : settings (p)
 
     // Buttons must not swallow the space bar, which always plays and pauses.
     for (auto* b : { &rewind, &play, &undo, &redo, &newButton, &open, &save, &exportButton, &audio, &zoomIn, &zoomOut, &zoomFit,
-                     &importButton, &folderButton, &moveLeft, &moveRight, &cut, &repeat, &remove, &cancel })
+                     &importButton, &folderButton, &youtubeButton, &moveLeft, &moveRight, &cut, &repeat, &remove, &cancel })
         b->setWantsKeyboardFocus (false);
     setWantsKeyboardFocus (true);
 
@@ -140,6 +142,10 @@ MainComponent::MainComponent (PropertiesFile& p) : settings (p)
             say ("Songs you put in " + f.getFileName() + " will show up in the list.");
         });
     };
+
+    youtubeButton.onClick = [this] { showYouTube (! youtubePanel.isVisible()); };
+    youtubePanel.onClose = [this] { showYouTube (false); };
+    youtubePanel.onPreview = [this] { if (session.edit->getTransport().isPlaying()) togglePlay(); };
 
     auto beat = [this] (int n) { session.moveClips (timeline.selection, n * session.getBeatLength(), 0); };
     moveLeft.onClick = [beat] { beat (-1); };
@@ -238,6 +244,16 @@ void MainComponent::chooseFile (const String& title, const File& start, const St
             done (f);
         grabKeyboardFocus();
     });
+}
+
+void MainComponent::showYouTube (bool on)
+{
+    if (! on)
+        youtubePanel.stopPreview();
+    youtubePanel.setVisible (on);
+    resized();
+    if (on) youtubePanel.focusInput();
+    else    grabKeyboardFocus();
 }
 
 void MainComponent::togglePlay()
@@ -561,6 +577,8 @@ void MainComponent::resized()
     headerArea = r.removeFromTop (60);
     statusArea = r.removeFromBottom (34);
     sidebarArea = r.removeFromLeft (248);
+    if (youtubePanel.isVisible())
+        youtubePanel.setBounds (r.removeFromRight (410));
     panelArea = r.removeFromBottom (132);
     timeline.setBounds (r);
 
@@ -575,10 +593,12 @@ void MainComponent::resized()
     right (audio, 64); right (zoomFit, 42); right (zoomIn, 34); right (zoomOut, 34);
 
     auto s = sidebarArea.reduced (14, 0).withTrimmedTop (40);
-    auto buttons = s.removeFromBottom (92);
+    auto buttons = s.removeFromBottom (138);
     importButton.setBounds (buttons.removeFromTop (38));
     buttons.removeFromTop (8);
     folderButton.setBounds (buttons.removeFromTop (38));
+    buttons.removeFromTop (8);
+    youtubeButton.setBounds (buttons.removeFromTop (38));
     songView.setBounds (s.withTrimmedBottom (8));
     songList.setSize (songView.getMaximumVisibleWidth(), songList.getHeight());
     for (auto* row : rows)
