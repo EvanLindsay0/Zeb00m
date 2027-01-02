@@ -39,6 +39,24 @@ Start-Process "$folder\Summer mash.zeb"
 Check (WaitFor { (Get-Process Zeb00m -ErrorAction SilentlyContinue).MainWindowTitle -eq 'Summer mash - Zeb00m' }) 'it opens in Zeb00m'
 Write-Host "        window: $((Get-Process Zeb00m -ErrorAction SilentlyContinue).MainWindowTitle)"
 
+Write-Host 'The title bar matches the app'
+Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace Native -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
+public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+$window = (Get-Process Zeb00m).MainWindowHandle
+[Native.Win]::SetWindowPos($window, [IntPtr](-1), 0, 0, 0, 0, 0x41) | Out-Null # in front of everything, top left
+Start-Sleep 3
+$r = New-Object Native.Win+RECT
+[Native.Win]::GetWindowRect($window, [ref] $r) | Out-Null
+$picture = New-Object System.Drawing.Bitmap 700, 110
+[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($r.Left, $r.Top, 0, 0, $picture.Size)
+$picture.Save((Join-Path (Split-Path $Songs) 'selftest-output\11-title-bar.png'))
+$bar = $picture.GetPixel(500, 14)
+Check (($bar.R -eq 0x1f) -and ($bar.G -eq 0x20) -and ($bar.B -eq 0x22)) "its colour is the top bar's ($($bar.Name))"
+
 Write-Host 'Update'
 Check ((Run $Setup $silent) -ne 0) 'setup refuses while the app is open'
 Check ($null -ne (Get-Process Zeb00m -ErrorAction SilentlyContinue)) 'the app is still open'
